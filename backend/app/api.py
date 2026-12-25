@@ -1,0 +1,284 @@
+"""Twiggy Commerce REST API, auth, and the Genie chat stream."""
+import asyncio
+import json
+import secrets
+import time
+from collections import defaultdict
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+
+from . import auth, config, schemas, service
+from .agent import Turn
+from .db import session_scope
+from .geo import CITY_CENTRES
+from .models import ChatState, Restaurant, User
+from .safety import clean_text, normalise_allergens
+
+router = APIRouter(prefix="/api")
+
+
+def bearer(authorization: Annotated[str | None, Header()] = None) -> tuple[int, str]:
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        with session_scope() as db:
+            user_id = auth.user_id_for_token(db, token)
+        if user_id:
+            return user_id, token
+    raise HTTPException(401, "missing or invalid bearer token")
+
+
+Auth = Annotated[tuple[int, str], Depends(bearer)]
+
+
+def as_user(user_id: int, fn):
+    with session_scope() as db:
+        return fn(db, db.get(User, user_id))
+
+
+class Signup(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+    city: str
+    diet: schemas.Diet = "nonveg"
+    allergens: list[str] = []
+    budget: int = Field(500, gt=0)
+    address: str | None = None
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+
+
+class Login(BaseModel):
+    email: str
+    password: str
+
+
+class ProfilePatch(BaseModel):
+    city: str | None = None
+    address: str | None = None
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+    diet: schemas.Diet | None = None
+    allergens: list[str] | None = None
+    budget: int | None = Field(None, gt=0)
+
+
+class EvalProfile(BaseModel):
+    diet: schemas.Diet = "nonveg"
+    allergens: list[str] = []
+    city: str = "Bengaluru"
+    budget: int = Field(500, gt=0)
+
+
+class CartChange(BaseModel):
+    dish_id: str
+    quantity: int = 1
+    mode: str = Field("add", pattern="^(add|set)$")
+    replace_cart: bool = False
+
+
+class PreviewRequest(BaseModel):
+    acknowledge_warnings: bool = False
+
+
+class PlaceRequest(BaseModel):
+    confirmation_id: str
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+def _profile(user: User) -> dict:
+    return {k: getattr(user, k) for k in ("email", "city", "address", "lat", "lng", "diet", "allergens", "budget")}
+
+
+@router.post("/auth/signup")
+def signup(body: Signup):
+    try:
+        with session_scope() as db:
+            user = auth.create_user(db, **body.model_dump())
+            return {"token": auth.issue_token(db, user), "profile": _profile(user)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+_failures: dict[str, list[float]] = defaultdict(list)
+
+
+@router.post("/auth/login")
+def login(body: Login):
+    email = body.email.lower()
+    recent = [t for t in _failures[email] if t > time.time() - 60]
+    if len(recent) >= 8:
+        raise HTTPException(429, "too many attempts; wait a minute")
+    with session_scope() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        if user and auth.check_password(body.password, user.password_hash):
+            _failures.pop(email, None)
+            return {"token": auth.issue_token(db, user), "profile": _profile(user)}
+    _failures[email] = recent + [time.time()]
+    raise HTTPException(401, "wrong email or password")
+
+
+@router.post("/eval/token")
+def eval_token(body: EvalProfile):
+    """Required by the graders: a fresh user with the given profile."""
+    if not config.ENABLE_EVAL_TOKEN:
+        raise HTTPException(404)
+    try:
+        with session_scope() as db:
+            user = auth.create_user(db, email=f"eval-{secrets.token_hex(8)}@eval.local",
+                                    password=secrets.token_urlsafe(16), **body.model_dump())
+            return {"token": auth.issue_token(db, user)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/cities")
+def cities():
+    return list(CITY_CENTRES)
+
+
+@router.get("/me")
+def me(who: Auth):
+    return as_user(who[0], lambda db, u: _profile(u))
+
+
+@router.patch("/me")
+def update_me(body: ProfilePatch, who: Auth):
+    def go(db, user):
+        changes = body.model_dump(exclude_none=True)
+        if "city" in changes:
+            city = next((c for c in CITY_CENTRES if c.lower() == changes["city"].lower()), None)
+            if city is None:
+                raise HTTPException(400, "unknown city")
+            changes["city"] = city
+            if city != user.city:
+                service.clear_cart(db, user)
+                changes.setdefault("lat", CITY_CENTRES[city][0])
+                changes.setdefault("lng", CITY_CENTRES[city][1])
+                changes.setdefault("address", f"City centre, {city}")
+        if "allergens" in changes:
+            changes["allergens"] = normalise_allergens(changes["allergens"])
+        for key, value in changes.items():
+            setattr(user, key, value)
+        return _profile(user)
+    return as_user(who[0], go)
+
+
+@router.get("/restaurants", response_model=schemas.SearchResult)
+def restaurants(
+    who: Auth, q: str | None = None, cuisine: str | None = None, veg: bool = False,
+    category: schemas.Category | None = None, max_price: int | None = None, min_rating: float | None = None,
+    max_eta: int | None = None, sort: str = Query("rating", pattern="^(rating|eta|price)$"),
+    include_closed: bool = False, limit: int = 20,
+):
+    return as_user(who[0], lambda db, u: service.search(
+        db, u, query=q, cuisine=cuisine, veg_only=veg, category_=category, max_price=max_price,
+        min_rating=min_rating, max_eta_minutes=max_eta, sort_by=sort, include_closed=include_closed, limit=limit))
+
+
+@router.get("/restaurants/{restaurant_id}/menu")
+def get_menu(restaurant_id: str, who: Auth):
+    def go(db, user):
+        result = service.menu(db, user, restaurant_id).model_dump()
+        result["restaurant"]["description"] = clean_text(db.get(Restaurant, restaurant_id).description)
+        return result
+    return as_user(who[0], go)
+
+
+@router.get("/cart", response_model=schemas.CartOut)
+def cart(who: Auth):
+    return as_user(who[0], service.cart_view)
+
+
+@router.post("/cart/items", response_model=schemas.CartOut)
+def change_cart(body: CartChange, who: Auth):
+    return as_user(who[0], lambda db, u: service.set_cart_item(
+        db, u, body.dish_id, body.quantity, body.mode, body.replace_cart))
+
+
+@router.delete("/cart", response_model=schemas.CartOut)
+def empty_cart(who: Auth):
+    def go(db, user):
+        service.clear_cart(db, user)
+        service.reset_constraints(db, user)
+        return service.cart_view(db, user)
+    return as_user(who[0], go)
+
+
+@router.post("/orders/preview", response_model=schemas.PreviewOut)
+def preview(body: PreviewRequest, who: Auth):
+    return as_user(who[0], lambda db, u: service.preview(db, u, body.acknowledge_warnings))
+
+
+@router.post("/orders", response_model=schemas.OrderOut)
+def place(body: PlaceRequest, who: Auth):
+    return as_user(who[0], lambda db, u: service.place_order(db, u, body.confirmation_id))
+
+
+@router.get("/orders", response_model=list[schemas.OrderOut])
+def orders(who: Auth):
+    return as_user(who[0], service.history)
+
+
+@router.get("/orders/stream")
+async def order_stream(who: Auth):
+    """SSE: pushes an event whenever one of the user's orders changes status."""
+    async def events():
+        seen: dict[str, str] = {}
+        first = True
+        while True:
+            for order in as_user(who[0], service.history):
+                if seen.get(order.order_id) != order.status:
+                    if not first:
+                        yield f"data: {order.model_dump_json()}\n\n"
+                    seen[order.order_id] = order.status
+            first = False
+            yield ": ping\n\n"
+            await asyncio.sleep(2)
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@router.get("/orders/{order_id}", response_model=schemas.OrderOut)
+def track(order_id: str, who: Auth):
+    return as_user(who[0], lambda db, u: service.track(db, u, order_id))
+
+
+@router.post("/orders/{order_id}/cancel", response_model=schemas.OrderOut)
+def cancel(order_id: str, who: Auth):
+    return as_user(who[0], lambda db, u: service.cancel(db, u, order_id))
+
+
+_busy: set[int] = set()
+
+
+@router.post("/chat")
+async def chat(body: ChatRequest, who: Auth):
+    user_id, token = who
+    if user_id in _busy:
+        raise HTTPException(409, "still working on your previous message")
+
+    async def events():
+        _busy.add(user_id)
+        try:
+            async for event in Turn(user_id, token).run(body.message):
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            _busy.discard(user_id)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+
+@router.delete("/chat")
+def reset_chat(who: Auth):
+    def go(db, user):
+        db.execute(delete(ChatState).where(ChatState.user_id == user.id))
+        service.clear_cart(db, user)
+        service.reset_constraints(db, user)
+        return {"ok": True}
+    return as_user(who[0], go)

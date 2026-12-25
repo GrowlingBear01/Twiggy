@@ -1,0 +1,46 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .api import router
+from .config import ROOT
+from .mcp_server import build_mcp, mcp_asgi_app
+from .seed import init_db
+from .service import CommerceError
+
+WEB = ROOT / "web" / "dist"
+
+
+def create_app() -> FastAPI:
+    init_db()
+    mcp = build_mcp()
+    mcp_app = mcp_asgi_app(mcp)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        async with mcp.session_manager.run():
+            yield
+
+    app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
+    app.include_router(router)
+
+    @app.exception_handler(CommerceError)
+    def commerce_error(_: Request, exc: CommerceError):
+        status = 404 if exc.code == "NOT_FOUND" else 409
+        return JSONResponse({"code": exc.code, "message": exc.message}, status_code=status)
+
+    @app.get("/healthz")
+    def health():
+        return {"ok": True}
+
+    if WEB.exists():
+        app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")
+
+        @app.get("/")
+        def index():
+            return FileResponse(WEB / "index.html")
+
+    app.mount("/", mcp_app)  # serves /mcp; keep last
+    return app
