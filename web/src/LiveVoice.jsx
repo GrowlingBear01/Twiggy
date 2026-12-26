@@ -35,6 +35,7 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
   const [status, setStatus] = useState("Connecting…");
   const [ready, setReady] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [placing, setPlacing] = useState(false);
   const wsRef = useRef(null);
   const playCtxRef = useRef(null);
   const nextTimeRef = useRef(0);
@@ -125,16 +126,18 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
         return;
       }
       if (msg.type === "preview") {
+        setPlacing(false);
         setPreview(msg.preview);
         onRefresh();
         return;
       }
       if (msg.type === "order") {
+        setPlacing(false);
         setPreview(null);
         onRefresh();
       }
       if (msg.type === "tool_result") onRefresh();
-      if (msg.type === "error") setStatus(`Error: ${msg.message}`);
+      if (msg.type === "error") { setPlacing(false); setStatus(`Error: ${msg.message}`); }
       onEvent(msg);
     };
 
@@ -233,7 +236,9 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
   }, [sendRef]);
 
   const confirmOrder = () => {
+    if (placing) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
+      setPlacing(true);
       wsRef.current.send(JSON.stringify({ type: "confirm_order" }));
     }
   };
@@ -243,8 +248,8 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
     return (
       <div className="live-bar">
         <span className="live-status">Ready to place order from {preview.cart.restaurant_name}</span>
-        <button type="button" className="primary" onClick={confirmOrder}>
-          {preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
+        <button type="button" className={`primary progress-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
+          {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
         </button>
       </div>
     );
@@ -255,8 +260,8 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
       <span className="live-dot" />
       <span className="live-status">{micOn ? `${status} · Listening` : `${status} · Mic muted`}</span>
       {preview && (
-        <button type="button" className="primary" onClick={confirmOrder}>
-          {preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
+        <button type="button" className={`primary progress-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
+          {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
         </button>
       )}
       <button type="button" onClick={onToggleMic}>{micOn ? "Mute" : "Unmute"}</button>

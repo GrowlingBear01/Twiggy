@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken, setToken, stream } from "./api.js";
 import Auth from "./Auth.jsx";
+import { GlidingTabs, HoldButton, MenuButton, SkeletonCard } from "./components.jsx";
 import GroupOrder from "./GroupOrder.jsx";
 import LiveVoice from "./LiveVoice.jsx";
 import ProfileDrawer from "./ProfileDrawer.jsx";
@@ -105,7 +106,8 @@ function Chat({ signOut }) {
   const [weather, setWeather] = useState("");
   const [blockedCount, setBlockedCount] = useState(0);
   const [hiddenUnsafe, setHiddenUnsafe] = useState(0);
-  const [statsOpen, setStatsOpen] = useState(false);
+  const [sideTab, setSideTab] = useState("cart");
+  const [initialLoading, setInitialLoading] = useState(true);
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const liveActive = liveBarOpen || speak;
@@ -119,6 +121,7 @@ function Chat({ signOut }) {
       setCart(c);
       setOrders(o);
     } catch (err) { if (err.status === 401) signOut(); }
+    finally { setInitialLoading(false); }
   }, [signOut]);
 
   useEffect(() => { api("/me").then(setProfile).catch(signOut); api("/weather").then((w) => setWeather(w.summary || "")).catch(() => {}); refresh(); }, []);
@@ -260,19 +263,38 @@ function Chat({ signOut }) {
     refresh();
   }
 
+  async function setCartQty(dishId, quantity) {
+    try {
+      const updated = await api("/cart/items", {
+        method: "POST",
+        body: { dish_id: dishId, quantity, mode: "set" },
+      });
+      setCart(updated);
+    } catch (err) { alert(err.message); }
+  }
+
+  async function emptyCart() {
+    try {
+      const updated = await api("/cart", { method: "DELETE" });
+      setCart(updated);
+    } catch (err) { alert(err.message); }
+  }
+
   return (
     <div className="layout">
       <header>
         <h1>Genie <small>by Twiggy</small></h1>
+        <div className="header-spacer" />
         {profile && (
           <button type="button" className="who-btn" onClick={() => setProfileOpen(true)} title="Edit city, diet, allergies, budget">
             {profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`} · ₹{profile.budget}
           </button>
         )}
-        <button onClick={() => setStatsOpen((v) => !v)}>Insights</button>
-        <button onClick={startGroupOrder}>Group order</button>
-        <button onClick={reset}>New chat</button>
-        <button onClick={signOut}>Log out</button>
+        <MenuButton items={[
+          { label: "Group order", onClick: startGroupOrder },
+          { label: "New chat", onClick: reset },
+          { label: "Log out", onClick: signOut, danger: true },
+        ]} />
       </header>
 
       {profileOpen && profile && (
@@ -347,53 +369,82 @@ function Chat({ signOut }) {
       </section>
 
       <aside>
-        {statsOpen && (
-          <div className="card">
-            <div className="drawer-head">
-              <h2>Your insights</h2>
-              <button type="button" onClick={() => setStatsOpen(false)} aria-label="Close insights">✕</button>
-            </div>
-            {stats.count ? (
-              <div className="stats-grid">
-                <div><span className="muted">Spent</span><strong>₹{stats.spent}</strong></div>
-                <div><span className="muted">Orders</span><strong>{stats.count}</strong></div>
-                <div><span className="muted">Avg ETA</span><strong>{stats.avgEta} min</strong></div>
-                <div><span className="muted">Favorite</span><strong>{stats.favorite}</strong></div>
-              </div>
-            ) : <p className="muted">Place your first order to see insights.</p>}
-            {stats.cancelled > 0 && <p className="muted">{stats.cancelled} cancelled order{stats.cancelled > 1 ? "s" : ""} excluded.</p>}
-          </div>
-        )}
-        <div className="card">
-          <h2>Your cart</h2>
-          {cart?.items.length ? (<>
-            <p className="muted">{cart.restaurant_name} · about {cart.eta_minutes} min</p>
-            {cart.items.map((i) => (
-              <div className="line" key={i.dish_id}><span>{i.quantity} × {i.name}</span><span>₹{i.line_total}</span></div>
-            ))}
-            <div className="line total"><span>Total</span><span>₹{cart.total}</span></div>
-          </>) : <p className="muted">Empty</p>}
-          {cart && (
-            <div className="shield-pill">
-              🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
-              {(blockedCount > 0 || hiddenUnsafe > 0) && (
-                <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
+        <GlidingTabs
+          active={sideTab}
+          onChange={setSideTab}
+          tabs={[
+            { id: "cart", label: cart?.items.length ? `Cart (${cart.items.length})` : "Cart" },
+            { id: "orders", label: orders.length ? `Orders (${orders.length})` : "Orders" },
+            { id: "insights", label: "Insights" },
+          ]}
+        />
+
+        <div className="tab-panel" key={sideTab}>
+          {initialLoading ? (
+            <>
+              <SkeletonCard />
+              <SkeletonCard />
+            </>
+          ) : sideTab === "cart" ? (
+            <div className="card">
+              <h2>Your cart</h2>
+              {cart?.items.length ? (<>
+                <p className="muted">{cart.restaurant_name} · about {cart.eta_minutes} min</p>
+                {cart.items.map((i) => (
+                  <div className="line cart-line" key={i.dish_id}>
+                    <span className="cart-name">{i.name}</span>
+                    <span className="qty-stepper">
+                      <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity - 1)} aria-label={`Decrease ${i.name}`}>−</button>
+                      <span>{i.quantity}</span>
+                      <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity + 1)} aria-label={`Increase ${i.name}`}>+</button>
+                    </span>
+                    <span className="cart-price">₹{i.line_total}</span>
+                  </div>
+                ))}
+                <div className="line total"><span>Total</span><span>₹{cart.total}</span></div>
+                <HoldButton label="Hold to empty cart" onConfirm={emptyCart} />
+              </>) : <p className="muted">Empty</p>}
+              {cart && (
+                <div className="shield-pill">
+                  🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
+                  {(blockedCount > 0 || hiddenUnsafe > 0) && (
+                    <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
+                  )}
+                </div>
               )}
+            </div>
+          ) : sideTab === "orders" ? (
+            orders.length ? orders.slice(0, 5).map((o) => (
+              <div className="card" key={o.order_id}>
+                <h2>{o.order_id}</h2>
+                <p className="muted">{o.restaurant_name} · ₹{o.total}</p>
+                {o.status === "CANCELLED" ? <p className="bad">Cancelled</p> : (
+                  <ol className="stages">
+                    {STAGES.map((s, i) => <li key={s} className={i <= STAGES.indexOf(o.status) ? "on" : ""}>{s.replaceAll("_", " ").toLowerCase()}</li>)}
+                  </ol>
+                )}
+                {["PLACED", "ACCEPTED"].includes(o.status) && (
+                  <HoldButton label="Hold to cancel" onConfirm={() => cancel(o.order_id)} />
+                )}
+              </div>
+            )) : (
+              <div className="card"><p className="muted">No orders yet.</p></div>
+            )
+          ) : (
+            <div className="card">
+              <h2>Your insights</h2>
+              {stats.count ? (
+                <div className="stats-grid">
+                  <div><span className="muted">Spent</span><strong>₹{stats.spent}</strong></div>
+                  <div><span className="muted">Orders</span><strong>{stats.count}</strong></div>
+                  <div><span className="muted">Avg ETA</span><strong>{stats.avgEta} min</strong></div>
+                  <div><span className="muted">Favorite</span><strong>{stats.favorite}</strong></div>
+                </div>
+              ) : <p className="muted">Place your first order to see insights.</p>}
+              {stats.cancelled > 0 && <p className="muted">{stats.cancelled} cancelled order{stats.cancelled > 1 ? "s" : ""} excluded.</p>}
             </div>
           )}
         </div>
-        {orders.slice(0, 3).map((o) => (
-          <div className="card" key={o.order_id}>
-            <h2>{o.order_id}</h2>
-            <p className="muted">{o.restaurant_name} · ₹{o.total}</p>
-            {o.status === "CANCELLED" ? <p className="bad">Cancelled</p> : (
-              <ol className="stages">
-                {STAGES.map((s, i) => <li key={s} className={i <= STAGES.indexOf(o.status) ? "on" : ""}>{s.replaceAll("_", " ").toLowerCase()}</li>)}
-              </ol>
-            )}
-            {["PLACED", "ACCEPTED"].includes(o.status) && <button onClick={() => cancel(o.order_id)}>Cancel order</button>}
-          </div>
-        ))}
       </aside>
     </div>
   );
