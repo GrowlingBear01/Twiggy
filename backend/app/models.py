@@ -108,3 +108,29 @@ class ChatState(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     messages: Mapped[list] = mapped_column(JSON, default=list)
     pending: Mapped[dict | None] = mapped_column(JSON)
+
+
+class GroupOrder(Base):
+    __tablename__ = "group_orders"
+    code: Mapped[str] = mapped_column(String(8), primary_key=True)
+    host_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    city: Mapped[str]
+    restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[str] = mapped_column(String(16), default="OPEN")  # OPEN, PLACED, CANCELLED
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("orders.id"))
+    created_at: Mapped[float]
+    items: Mapped[list["GroupItem"]] = relationship(cascade="all, delete-orphan", order_by="GroupItem.id")
+
+
+class GroupItem(Base):
+    __tablename__ = "group_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_code: Mapped[str] = mapped_column(ForeignKey("group_orders.code"), index=True)
+    member_name: Mapped[str] = mapped_column(String(60))
+    member_token: Mapped[str] = mapped_column(String(64))
+    diet: Mapped[str] = mapped_column(String(20), default="nonveg")
+    allergens: Mapped[list] = mapped_column(JSON, default=list)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    quantity: Mapped[int]
+    unit_price: Mapped[int]
+    dish: Mapped[Dish] = relationship()

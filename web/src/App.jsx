@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken, setToken, stream } from "./api.js";
 import Auth from "./Auth.jsx";
+import GroupOrder from "./GroupOrder.jsx";
 import LiveVoice from "./LiveVoice.jsx";
 import ProfileDrawer from "./ProfileDrawer.jsx";
+
+const GROUP_MATCH = window.location.pathname.match(/^\/group\/([A-Za-z0-9]+)\/?$/);
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 
@@ -41,6 +44,7 @@ function getMealSuggestions(diet) {
 }
 
 export default function App() {
+  if (GROUP_MATCH) return <GroupOrder code={GROUP_MATCH[1].toUpperCase()} />;
   const [signedIn, setSignedIn] = useState(Boolean(getToken()));
   const signOut = () => { setToken(null); setSignedIn(false); };
   return signedIn ? <Chat signOut={signOut} /> : <Auth onDone={() => setSignedIn(true)} />;
@@ -207,6 +211,13 @@ function Chat({ signOut }) {
     }
   }, []);
 
+  async function startGroupOrder() {
+    try {
+      const g = await api("/groups", { method: "POST" });
+      window.location.href = g.share_path;
+    } catch (err) { alert(err.message); }
+  }
+
   async function reset() {
     await api("/chat", { method: "DELETE" });
     setMessages([]);
@@ -227,6 +238,7 @@ function Chat({ signOut }) {
             {profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`} · ₹{profile.budget}
           </button>
         )}
+        <button onClick={startGroupOrder}>Group order</button>
         <button onClick={reset}>New chat</button>
         <button onClick={signOut}>Log out</button>
       </header>
