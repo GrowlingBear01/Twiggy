@@ -108,12 +108,18 @@ function Chat({ signOut }) {
   const [hiddenUnsafe, setHiddenUnsafe] = useState(0);
   const [sideTab, setSideTab] = useState("cart");
   const [initialLoading, setInitialLoading] = useState(true);
+  const [upsellMenu, setUpsellMenu] = useState(null);
+  const [reorderingId, setReorderingId] = useState(null);
+  const [cartPreview, setCartPreview] = useState(null);
+  const [cartCheckoutBusy, setCartCheckoutBusy] = useState(false);
+  const [cartCheckoutErr, setCartCheckoutErr] = useState("");
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const liveActive = liveBarOpen || speak;
   const lastOrder = orders.find((o) => o.status !== "CANCELLED");
   const meal = getMealSuggestions(profile?.diet || "veg");
   const stats = computeOrderStats(orders);
+  const overLimit = Boolean(cart?.max_total && cart.total > cart.max_total);
 
   const refresh = useCallback(async () => {
     try {
@@ -126,6 +132,19 @@ function Chat({ signOut }) {
 
   useEffect(() => { api("/me").then(setProfile).catch(signOut); api("/weather").then((w) => setWeather(w.summary || "")).catch(() => {}); refresh(); }, []);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  useEffect(() => {
+    if (!cart?.restaurant_id) { setUpsellMenu(null); return; }
+    api(`/restaurants/${cart.restaurant_id}/menu`)
+      .then((res) => setUpsellMenu(res.dishes || []))
+      .catch(() => setUpsellMenu(null));
+  }, [cart?.restaurant_id]);
+
+  const inCartIds = new Set((cart?.items || []).map((i) => i.dish_id));
+  const upsells = (upsellMenu || [])
+    .filter((d) => ["side", "dessert", "snack"].includes(d.category) && !inCartIds.has(d.dish_id))
+    .filter((d) => !cart?.max_total || (cart.total + d.price) <= cart.max_total)
+    .slice(0, 3);
 
   // Live order tracking: status changes are pushed into the chat and announced if voice is active.
   useEffect(() => {
@@ -172,6 +191,7 @@ function Chat({ signOut }) {
         if (e.type === "token") patch((x) => ({ ...x, text: x.text + e.text }));
         if (e.type === "tool_call") patch((x) => ({ ...x, steps: [...x.steps, { name: e.name, args: e.args }] }));
         if (e.type === "tool_result") {
+          setCartPreview(null);
           if (e.ok === false && BLOCK_CODES.test(String(e.result || ""))) setBlockedCount((c) => c + 1);
           if (e.ok && e.name === "get_menu" && e.result?.hidden_unsafe_count) {
             setHiddenUnsafe((c) => Math.max(c, e.result.hidden_unsafe_count));
@@ -226,6 +246,7 @@ function Chat({ signOut }) {
         return m.map((x, j) => (j === i ? { ...x, steps: [...(x.steps || []), { name: e.name, args: e.args }] } : x));
       });
     } else if (e.type === "tool_result") {
+      setCartPreview(null);
       if (e.ok === false && BLOCK_CODES.test(String(e.result || ""))) setBlockedCount((c) => c + 1);
       if (e.ok && e.name === "get_menu" && e.result?.hidden_unsafe_count) {
         setHiddenUnsafe((c) => Math.max(c, e.result.hidden_unsafe_count));
@@ -264,20 +285,90 @@ function Chat({ signOut }) {
   }
 
   async function setCartQty(dishId, quantity) {
+    setCartPreview(null);
+    setCartCheckoutErr("");
     try {
       const updated = await api("/cart/items", {
         method: "POST",
         body: { dish_id: dishId, quantity, mode: "set" },
       });
       setCart(updated);
-    } catch (err) { alert(err.message); }
+    } catch (err) { setCartCheckoutErr(err.message); }
   }
 
   async function emptyCart() {
+    setCartPreview(null);
+    setCartCheckoutErr("");
     try {
       const updated = await api("/cart", { method: "DELETE" });
       setCart(updated);
-    } catch (err) { alert(err.message); }
+    } catch (err) { setCartCheckoutErr(err.message); }
+  }
+
+  async function previewCart(ack = false) {
+    if (cartCheckoutBusy) return;
+    setCartCheckoutBusy(true);
+    setCartCheckoutErr("");
+    try {
+      const prev = await api("/orders/preview", { method: "POST", body: { acknowledge_warnings: ack } });
+      setCartPreview(prev);
+    } catch (err) {
+      setCartPreview(null);
+      setCartCheckoutErr(err.message);
+    } finally {
+      setCartCheckoutBusy(false);
+    }
+  }
+
+  async function placeFromCart() {
+    if (!cartPreview?.confirmation_id || cartCheckoutBusy) return;
+    setCartCheckoutBusy(true);
+    setCartCheckoutErr("");
+    try {
+      const order = await api("/orders", { method: "POST", body: { confirmation_id: cartPreview.confirmation_id } });
+      setCartPreview(null);
+      await refresh();
+      setSideTab("orders");
+      setMessages((m) => [...m, { role: "update", text: `Order ${order.order_id} placed with ${order.restaurant_name} · ₹${order.total}` }]);
+    } catch (err) {
+      setCartPreview(null);
+      setCartCheckoutErr(err.message);
+    } finally {
+      setCartCheckoutBusy(false);
+    }
+  }
+
+  async function reorder(order) {
+    if (reorderingId) return;
+    const otherRest = cart?.items?.length && cart.restaurant_name && cart.restaurant_name !== order.restaurant_name;
+    if (otherRest && !window.confirm(`Replace your current cart from ${cart.restaurant_name} with ${order.restaurant_name}?`)) {
+      return;
+    }
+    setReorderingId(order.order_id);
+    const skipped = [];
+    let added = 0;
+    try {
+      for (let i = 0; i < order.items.length; i++) {
+        const it = order.items[i];
+        try {
+          await api("/cart/items", {
+            method: "POST",
+            body: { dish_id: it.dish_id, quantity: it.quantity, mode: "set", replace_cart: Boolean(otherRest && i === 0) },
+          });
+          added += 1;
+        } catch (err) {
+          if (BLOCK_CODES.test(String(err.message || ""))) setBlockedCount((c) => c + 1);
+          skipped.push(`${it.name}: ${err.message}`);
+        }
+      }
+      await refresh();
+      if (added > 0) setSideTab("cart");
+      if (skipped.length) {
+        setMessages((m) => [...m, { role: "update", text: `Reorder note — skipped ${skipped.join("; ")}` }]);
+      }
+    } finally {
+      setReorderingId(null);
+    }
   }
 
   return (
@@ -386,33 +477,88 @@ function Chat({ signOut }) {
               <SkeletonCard />
             </>
           ) : sideTab === "cart" ? (
-            <div className="card">
-              <h2>Your cart</h2>
-              {cart?.items.length ? (<>
-                <p className="muted">{cart.restaurant_name} · about {cart.eta_minutes} min</p>
-                {cart.items.map((i) => (
-                  <div className="line cart-line" key={i.dish_id}>
-                    <span className="cart-name">{i.name}</span>
-                    <span className="qty-stepper">
-                      <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity - 1)} aria-label={`Decrease ${i.name}`}>−</button>
-                      <span>{i.quantity}</span>
-                      <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity + 1)} aria-label={`Increase ${i.name}`}>+</button>
-                    </span>
-                    <span className="cart-price">₹{i.line_total}</span>
-                  </div>
-                ))}
-                <div className="line total"><span>Total</span><span>₹{cart.total}</span></div>
-                <HoldButton label="Hold to empty cart" onConfirm={emptyCart} />
-              </>) : <p className="muted">Empty</p>}
-              {cart && (
-                <div className="shield-pill">
-                  🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
-                  {(blockedCount > 0 || hiddenUnsafe > 0) && (
-                    <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
+            <>
+              <div className="card">
+                <h2>Your cart</h2>
+                {cart?.items.length ? (<>
+                  <p className="muted">{cart.restaurant_name} · about {cart.eta_minutes} min</p>
+                  {cart.items.map((i) => (
+                    <div className="line cart-line" key={i.dish_id}>
+                      <span className="cart-name">{i.name}</span>
+                      <span className="qty-stepper">
+                        <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity - 1)} aria-label={`Decrease ${i.name}`}>−</button>
+                        <span>{i.quantity}</span>
+                        <button type="button" onClick={() => setCartQty(i.dish_id, i.quantity + 1)} aria-label={`Increase ${i.name}`}>+</button>
+                      </span>
+                      <span className="cart-price">₹{i.line_total}</span>
+                    </div>
+                  ))}
+                  <div className="line total"><span>Total</span><span>₹{cart.total}</span></div>
+                  {cartCheckoutErr && <p className="bad" role="alert">{cartCheckoutErr}</p>}
+                  {cartPreview?.warnings?.length > 0 && (
+                    <p className="warn-note">⚠ {cartPreview.warnings.join(" ")}</p>
                   )}
+                  <div className="cart-actions">
+                    {!cartPreview ? (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={overLimit || cartCheckoutBusy}
+                        onClick={() => previewCart(false)}
+                      >
+                        {cartCheckoutBusy ? "Checking…" : `Preview & order · ₹${cart.total}`}
+                      </button>
+                    ) : cartPreview.status === "needs_acknowledgement" ? (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={cartCheckoutBusy}
+                        onClick={() => previewCart(true)}
+                      >
+                        {cartCheckoutBusy ? "Checking…" : "Accept warning & continue"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`primary progress-btn ${cartCheckoutBusy ? "busy" : ""}`}
+                        disabled={cartCheckoutBusy}
+                        onClick={placeFromCart}
+                      >
+                        {cartCheckoutBusy ? "Placing order…" : `Confirm order · ₹${cartPreview.cart.total}`}
+                      </button>
+                    )}
+                    <HoldButton label="Hold to empty cart" onConfirm={emptyCart} />
+                  </div>
+                </>) : <p className="muted">Empty</p>}
+                {cart && (
+                  <div className={`shield-pill ${overLimit ? "danger" : ""}`}>
+                    {overLimit ? (
+                      <>⚠ Over your ₹{cart.max_total} limit (₹{cart.total}) — lower qty or empty cart</>
+                    ) : (
+                      <>
+                        🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
+                        {(blockedCount > 0 || hiddenUnsafe > 0) && (
+                          <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {upsells.length > 0 && (
+                <div className="card">
+                  <h2>Complete your meal</h2>
+                  <div className="upsell-list">
+                    {upsells.map((d) => (
+                      <div className="line cart-line" key={d.dish_id}>
+                        <span className="cart-name">{d.name} <small className="muted">₹{d.price}</small></span>
+                        <button type="button" className="upsell-add" onClick={() => setCartQty(d.dish_id, 1)}>+ Add</button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
+            </>
           ) : sideTab === "orders" ? (
             orders.length ? orders.slice(0, 5).map((o) => (
               <div className="card" key={o.order_id}>
@@ -423,9 +569,14 @@ function Chat({ signOut }) {
                     {STAGES.map((s, i) => <li key={s} className={i <= STAGES.indexOf(o.status) ? "on" : ""}>{s.replaceAll("_", " ").toLowerCase()}</li>)}
                   </ol>
                 )}
-                {["PLACED", "ACCEPTED"].includes(o.status) && (
-                  <HoldButton label="Hold to cancel" onConfirm={() => cancel(o.order_id)} />
-                )}
+                <div className="order-actions">
+                  <button type="button" disabled={reorderingId === o.order_id} onClick={() => reorder(o)}>
+                    {reorderingId === o.order_id ? "Adding…" : "Reorder"}
+                  </button>
+                  {["PLACED", "ACCEPTED"].includes(o.status) && (
+                    <HoldButton label="Hold to cancel" onConfirm={() => cancel(o.order_id)} />
+                  )}
+                </div>
               </div>
             )) : (
               <div className="card"><p className="muted">No orders yet.</p></div>

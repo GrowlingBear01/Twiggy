@@ -133,3 +133,13 @@ aside { border-left:1px solid var(--line); padding:14px; overflow-y:auto; displa
 .qty-stepper { display:inline-flex; align-items:center; gap:4px; }
 .qty-stepper button { padding:1px 7px; font-size:.82rem; border-radius:6px; line-height:1.3; }
 .qty-stepper span { min-width:16px; text-align:center; font-size:.84rem; font-variant-numeric:tabular-nums; }
+
+.upsell-list { display:grid; gap:4px; margin-top:4px; }
+.upsell-add { padding:3px 9px; font-size:.78rem; border-radius:8px; border-color:var(--accent); color:var(--accent); }
+.order-actions { display:grid; gap:6px; margin-top:.45rem; }
+.order-actions .hold-btn { margin-top:0; }
+
+.cart-actions { display:grid; gap:6px; margin-top:.55rem; }
+.cart-actions .hold-btn { margin-top:0; }
+.shield-pill.danger { background:#2d1919; border-color:#7a2e2e; color:#fecaca; }
+.warn-note { color:#fbbf24; font-size:.82rem; margin:.35rem 0 0; }
