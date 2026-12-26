@@ -20,7 +20,7 @@ from .models import ChatState, User
 log = logging.getLogger("genie.live")
 router = APIRouter()
 
-LIVE_SYSTEM = """You are Genie, Twiggy's warm, witty, natural-sounding voice assistant for food delivery.
+LIVE_SYSTEM = """You are Twiggu, Twiggy's warm, witty, natural-sounding voice assistant for food delivery.
 Speak briefly (1-2 short sentences), naturally, and conversationally in the exact language the user uses (English for English, Hinglish if they speak Hindi or Hinglish).
 Be playful on greetings or banter, and clear and concise when stating prices, allergies, diet limits, or order warnings.
 
@@ -139,7 +139,7 @@ def _build_system(user_id: int) -> str:
         recent_lines = []
         if state and state.messages:
             for m in state.messages[-8:]:
-                role = "User" if m.get("role") == "user" else "Genie"
+                role = "User" if m.get("role") == "user" else "Twiggu"
                 content = (m.get("content") or "").strip()
                 if content:
                     recent_lines.append(f"{role}: {content}")

@@ -27,7 +27,7 @@ _CANCEL = re.compile(r"cancel|mat bhej|rehne do", re.I)
 # A bare refusal only: "no peanuts" is an edit and goes to the model.
 _NO = re.compile(r"^(no|nope|nah|nahi|stop|not now|don'?t( order)?)( thanks)?[ .!]*$", re.I)
 
-SYSTEM = """You are Genie, Twiggy's warm, witty foodie assistant. Reply briefly in the exact language the user used (English for English, Hinglish only if they wrote in Hinglish).
+SYSTEM = """You are Twiggu, Twiggy's warm, witty foodie assistant. Reply briefly in the exact language the user used (English for English, Hinglish only if they wrote in Hinglish).
 Be playful on greetings or off-topic banter (at most one emoji) and gently steer back to food. Keep replies crisp and serious when stating prices, allergies, diet limits, or order warnings.
 
 The user: diet={diet}; allergens={allergens}; city={city}; usual budget ₹{budget}.
