@@ -56,11 +56,14 @@ def build_mcp() -> MCPServer:
         if token is None:
             raise ToolError("UNAUTHENTICATED: send a bearer token")
         now = time.time()
-        bucket = [t for t in _RATE_BUCKETS[token.client_id] if t > now - 60]
+        bucket = [t for t in _RATE_BUCKETS.get(token.client_id, ()) if t > now - 60]
         if len(bucket) >= 120:
             raise ToolError("RATE_LIMITED: too many MCP requests; slow down for a few seconds")
         bucket.append(now)
         _RATE_BUCKETS[token.client_id] = bucket
+        if len(_RATE_BUCKETS) > 500:
+            for k in [k for k, ts in _RATE_BUCKETS.items() if not ts or ts[-1] <= now - 60]:
+                _RATE_BUCKETS.pop(k, None)
         try:
             with session_scope() as db:
                 return fn(db, db.get(User, int(token.client_id)))

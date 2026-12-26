@@ -11,7 +11,7 @@ from typing import Annotated
 import httpx2
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, select
 
 from . import auth, config, schemas, service
@@ -43,8 +43,8 @@ def as_user(user_id: int, fn):
 
 
 class Signup(BaseModel):
-    first_name: str = Field(min_length=1, max_length=50)
-    last_name: str = Field(min_length=1, max_length=50)
+    first_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    last_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
     password: str = Field(min_length=8, max_length=200)
     city: str
