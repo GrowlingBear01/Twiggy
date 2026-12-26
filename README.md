@@ -12,7 +12,7 @@ Food ordering for AI assistants: a commerce API, a remote MCP server and **Twigg
 | Eval token endpoint | `POST https://twiggy-vew4.onrender.com/api/eval/token` |
 | Health check | https://twiggy-vew4.onrender.com/healthz |
 
-*(Hosted on Render free tier + Neon Postgres. Render sleeps after **15 min** of inactivity and Neon pauses after **5 min**; the first request after idle takes ~20–50s to wake up — hit `/healthz` beforehand if demoing.)*
+*(Hosted on Render free tier + Neon Postgres. Render sleeps after **15 min** of inactivity and Neon pauses after **5 min**; the first request after idle takes ~20–50s to wake up.)*
 
 | Path | What |
 |---|---|
