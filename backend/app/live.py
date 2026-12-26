@@ -12,9 +12,9 @@ import websockets
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from . import auth, config, service
-from .agent import _compact, mcp_client
+from .agent import _compact, _trim, mcp_client
 from .db import session_scope
-from .models import User
+from .models import ChatState, User
 
 log = logging.getLogger("genie.live")
 router = APIRouter()
@@ -27,6 +27,8 @@ The user: diet={diet}; allergens={allergens}; city={city}; usual budget Rs {budg
 Hard limit for this order: {limit}
 Past orders: {history}
 Current cart: {cart}
+Recent conversation (continue seamlessly if non-empty):
+{recent}
 
 Rules:
 - If the message is not clearly about food (greetings, jokes, mic tests), do NOT call any tools — reply warmly and ask what they want to eat.
@@ -131,6 +133,15 @@ def _build_system(user_id: int) -> str:
     with session_scope() as db:
         user = db.get(User, user_id)
         cart = service.cart_view(db, user)
+        state = db.get(ChatState, user_id)
+        recent_lines = []
+        if state and state.messages:
+            for m in state.messages[-8:]:
+                role = "User" if m.get("role") == "user" else "Genie"
+                content = (m.get("content") or "").strip()
+                if content:
+                    recent_lines.append(f"{role}: {content}")
+        recent = "\n".join(recent_lines) or "none"
         usual = "; ".join(
             f"{', '.join(i['name'] for i in o.items)} from {o.restaurant_name}"
             for o in service.history(db, user, 3) if o.status != "CANCELLED"
@@ -142,11 +153,28 @@ def _build_system(user_id: int) -> str:
             budget=user.budget,
             limit=f"Rs {cart.max_total}" if cart.max_total else "none",
             history=usual,
+            recent=recent,
             cart=json.dumps([
                 {"dish_id": i.dish_id, "name": i.name, "qty": i.quantity, "price": i.unit_price}
                 for i in cart.items
             ]) if cart.items else "empty",
         )
+
+
+def _append_chat_turn(user_id: int, user_text: str, model_text: str) -> None:
+    if not user_text and not model_text:
+        return
+    with session_scope() as db:
+        state = db.get(ChatState, user_id)
+        if state is None:
+            state = ChatState(user_id=user_id, messages=[])
+            db.add(state)
+        msgs = list(state.messages or [])
+        if user_text:
+            msgs.append({"role": "user", "content": user_text})
+        if model_text:
+            msgs.append({"role": "assistant", "content": model_text})
+        state.messages = _trim(msgs)
 
 
 @router.websocket("/api/live")
@@ -177,6 +205,8 @@ async def live_voice(ws: WebSocket):
             declarations = _live_declarations(mcp_tools) + [_PARTNER_DECL]
             system_text = _build_system(user_id)
             pending_confirmation: dict | None = None
+            turn_user_text = ""
+            turn_model_text = ""
 
             async with websockets.connect(gemini_url, max_size=8 * 1024 * 1024) as gem:
                 await gem.send(json.dumps({
@@ -201,7 +231,7 @@ async def live_voice(ws: WebSocket):
                 await ws.send_json({"type": "ready", "model": config.LLM_LIVE_MODEL})
 
                 async def browser_to_gemini():
-                    nonlocal pending_confirmation
+                    nonlocal pending_confirmation, turn_user_text
                     while True:
                         msg = await ws.receive_json()
                         kind = msg.get("type")
@@ -212,9 +242,12 @@ async def live_voice(ws: WebSocket):
                                 }
                             }))
                         elif kind == "text" and msg.get("text"):
+                            text = msg["text"]
+                            if not text.startswith(("Greet the user warmly", "Briefly announce this live order status")):
+                                turn_user_text = (turn_user_text + " " + text).strip()
                             await gem.send(json.dumps({
                                 "clientContent": {
-                                    "turns": [{"role": "user", "parts": [{"text": msg["text"]}]}],
+                                    "turns": [{"role": "user", "parts": [{"text": text}]}],
                                     "turnComplete": True,
                                 }
                             }))
@@ -243,7 +276,7 @@ async def live_voice(ws: WebSocket):
                                 await ws.send_json({"type": "preview", "preview": data})
 
                 async def gemini_to_browser():
-                    nonlocal pending_confirmation
+                    nonlocal pending_confirmation, turn_user_text, turn_model_text
                     async for raw in gem:
                         event = json.loads(raw)
                         if "toolCall" in event:
@@ -300,15 +333,20 @@ async def live_voice(ws: WebSocket):
                             await ws.send_json({"type": "interrupted"})
                         in_t = (sc.get("inputTranscription") or {}).get("text")
                         if in_t:
+                            turn_user_text += in_t
                             await ws.send_json({"type": "user_transcript", "text": in_t})
                         out_t = (sc.get("outputTranscription") or {}).get("text")
                         if out_t:
+                            turn_model_text += out_t
                             await ws.send_json({"type": "model_transcript", "text": out_t})
                         for part in (sc.get("modelTurn") or {}).get("parts") or []:
                             inline = part.get("inlineData") or part.get("inline_data")
                             if inline and inline.get("data"):
                                 await ws.send_json({"type": "audio", "data": inline["data"]})
                         if sc.get("turnComplete"):
+                            _append_chat_turn(user_id, turn_user_text.strip(), turn_model_text.strip())
+                            turn_user_text = ""
+                            turn_model_text = ""
                             await ws.send_json({"type": "turn_complete"})
 
                 t1 = asyncio.create_task(browser_to_gemini())

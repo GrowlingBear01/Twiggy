@@ -88,8 +88,9 @@ function Chat({ signOut }) {
   async function send(text) {
     if (!text.trim() || busy) return;
     setInput("");
-    if (liveActive && liveSendRef.current?.(text.trim())) {
+    if (liveActive) {
       setMessages((m) => [...m, { role: "user", text: text.trim() }]);
+      liveSendRef.current?.(text.trim());
       return;
     }
     setBusy(true);
@@ -136,6 +137,11 @@ function Chat({ signOut }) {
         const last = m[m.length - 1];
         if (last?.role === "genie" && last.live) {
           return m.map((x, i) => (i === m.length - 1 ? { ...x, text: x.text + e.text } : x));
+        }
+        // Fill an empty tool_call placeholder bubble instead of creating a duplicate bubble.
+        const emptyIdx = m.findLastIndex((x) => x.role === "genie" && x.live && !x.text);
+        if (emptyIdx !== -1) {
+          return m.map((x, i) => (i === emptyIdx ? { ...x, text: e.text } : x));
         }
         return [...m, { role: "genie", text: e.text, steps: [], live: true }];
       });
@@ -203,6 +209,7 @@ function Chat({ signOut }) {
           <LiveVoice
             showBar={liveBarOpen}
             micOn={micOn}
+            hasHistory={messages.length > 0}
             onToggleMic={() => setMicOn((v) => !v)}
             onClose={() => { setLiveBarOpen(false); setMicOn(false); }}
             onEvent={handleLiveEvent}

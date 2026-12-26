@@ -31,7 +31,7 @@ function int16Base64ToFloat32(b64) {
   return floats;
 }
 
-export default function LiveVoice({ showBar, micOn, onToggleMic, onClose, onEvent, onRefresh, onSpeaking, sendRef }) {
+export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onClose, onEvent, onRefresh, onSpeaking, sendRef }) {
   const [status, setStatus] = useState("Connecting…");
   const [ready, setReady] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -46,11 +46,12 @@ export default function LiveVoice({ showBar, micOn, onToggleMic, onClose, onEven
   const procRef = useRef(null);
   const queueRef = useRef([]);
   const turnBusyRef = useRef(false);
+  const readyRef = useRef(false);
 
   useEffect(() => { micOnRef.current = micOn; }, [micOn]);
 
   const flushQueue = () => {
-    if (turnBusyRef.current || sourcesRef.current.length > 0) return;
+    if (!readyRef.current || turnBusyRef.current || sourcesRef.current.length > 0) return;
     if (!queueRef.current.length || wsRef.current?.readyState !== WebSocket.OPEN) return;
     const next = queueRef.current.shift();
     turnBusyRef.current = true;
@@ -87,8 +88,10 @@ export default function LiveVoice({ showBar, micOn, onToggleMic, onClose, onEven
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "ready") {
+        readyRef.current = true;
         setReady(true);
         setStatus("Live");
+        flushQueue();
         return;
       }
       if (msg.type === "audio") {
@@ -137,6 +140,7 @@ export default function LiveVoice({ showBar, micOn, onToggleMic, onClose, onEven
 
     ws.onclose = () => {
       if (!closed) {
+        readyRef.current = false;
         setReady(false);
         setStatus("Disconnected");
       }
@@ -193,22 +197,26 @@ export default function LiveVoice({ showBar, micOn, onToggleMic, onClose, onEven
     return () => { cancelled = true; stopMic(); };
   }, [micOn]);
 
-  // Greet the user out loud once when they explicitly start Live voice with the mic button.
+  // Greet only on a fresh chat; if a conversation is already in progress, stay quiet and listen.
   useEffect(() => {
-    if (showBar && ready && !greetedRef.current && wsRef.current?.readyState === WebSocket.OPEN) {
+    if (showBar && ready && !greetedRef.current) {
       greetedRef.current = true;
-      wsRef.current.send(JSON.stringify({
-        type: "text",
-        text: "Greet the user warmly in one short sentence and ask what they would like to eat today.",
-      }));
+      if (!hasHistory && wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({
+          type: "text",
+          text: "Greet the user warmly in one short sentence and ask what they would like to eat today.",
+        }));
+      }
     }
-  }, [showBar, ready]);
+  }, [showBar, ready, hasHistory]);
 
   useEffect(() => {
     if (!sendRef) return;
     sendRef.current = (text, opts = {}) => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
-      if (opts.queue) {
+      if (!opts.queue) {
+        greetedRef.current = true; // user already spoke/typed; never send auto-greeting
+      }
+      if (opts.queue || !readyRef.current || wsRef.current?.readyState !== WebSocket.OPEN) {
         // Coalesce stale updates for the same order_id so only the latest status is spoken.
         if (opts.orderId) {
           queueRef.current = queueRef.current.filter((item) => item.orderId !== opts.orderId);
