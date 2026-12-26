@@ -1,5 +1,8 @@
 import math
+import time
 from datetime import datetime, timedelta, timezone
+
+import httpx2
 
 CITY_CENTRES = {
     "Bengaluru": (12.9716, 77.5946), "Mumbai": (19.0760, 72.8777), "Delhi": (28.6139, 77.2090),
@@ -43,3 +46,48 @@ def ist_meal_context(now: datetime | None = None) -> str:
     else:
         window = "late-night cravings"
     return f"{now.strftime('%I:%M %p')} IST ({window})"
+
+
+_WMO = {
+    0: "clear", 1: "mainly clear", 2: "partly cloudy", 3: "cloudy",
+    45: "foggy", 48: "foggy",
+    51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
+    61: "light rain", 63: "rain", 65: "heavy rain",
+    80: "rain showers", 81: "rain showers", 82: "heavy showers",
+    95: "thunderstorm", 96: "thunderstorm", 99: "thunderstorm",
+}
+_WEATHER_CACHE: dict[tuple[float, float], tuple[float, str]] = {}
+
+
+def weather_context(lat: float, lng: float) -> str:
+    """Best-effort live weather from Open-Meteo (free, no key). Cached 30 min; fails quietly."""
+    key = (round(lat, 2), round(lng, 2))
+    now_ts = time.time()
+    cached = _WEATHER_CACHE.get(key)
+    if cached and cached[0] > now_ts:
+        return cached[1]
+    try:
+        res = httpx2.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": lat, "longitude": lng, "current": "temperature_2m,weather_code"},
+            timeout=3.0,
+        )
+        res.raise_for_status()
+        cur = res.json().get("current") or {}
+        temp = cur.get("temperature_2m")
+        code = cur.get("weather_code")
+        if temp is None:
+            raise ValueError("missing temp")
+        label = _WMO.get(int(code), "partly cloudy") if code is not None else "clear"
+        summary = f"{round(float(temp))}°C, {label}"
+        _WEATHER_CACHE[key] = (now_ts + 1800, summary)
+        return summary
+    except Exception:
+        _WEATHER_CACHE[key] = (now_ts + 300, "")
+        return ""
+
+
+def now_context(lat: float, lng: float) -> str:
+    base = ist_meal_context()
+    w = weather_context(lat, lng)
+    return f"{base} · {w}" if w else base

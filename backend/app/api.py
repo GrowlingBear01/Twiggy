@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 from . import auth, config, schemas, service
 from .agent import Turn
 from .db import session_scope
-from .geo import CITY_CENTRES
+from .geo import CITY_CENTRES, ist_meal_context, weather_context
 from .models import ChatState, Restaurant, User
 from .safety import clean_text, normalise_allergens
 
@@ -144,6 +144,11 @@ def eval_token(body: EvalProfile):
 @router.get("/cities")
 def cities():
     return list(CITY_CENTRES)
+
+
+@router.get("/weather")
+def weather(who: Auth):
+    return as_user(who[0], lambda db, u: {"summary": weather_context(u.lat, u.lng), "time": ist_meal_context()})
 
 
 @router.get("/me")

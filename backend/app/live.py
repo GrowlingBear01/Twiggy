@@ -14,7 +14,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from . import auth, config, service
 from .agent import _compact, _trim, mcp_client
 from .db import session_scope
-from .geo import ist_meal_context
+from .geo import now_context
 from .models import ChatState, User
 
 log = logging.getLogger("genie.live")
@@ -153,7 +153,7 @@ def _build_system(user_id: int) -> str:
             allergens=", ".join(cart.excluded_allergens) or "none",
             city=user.city,
             budget=user.budget,
-            ist_time=ist_meal_context(),
+            ist_time=now_context(user.lat, user.lng),
             limit=f"Rs {cart.max_total}" if cart.max_total else "none",
             history=usual,
             recent=recent,

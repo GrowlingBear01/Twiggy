@@ -81,6 +81,7 @@ function Chat({ signOut }) {
   const [speaking, setSpeaking] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [liveKey, setLiveKey] = useState(0);
+  const [weather, setWeather] = useState("");
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const liveActive = liveBarOpen || speak;
@@ -95,7 +96,7 @@ function Chat({ signOut }) {
     } catch (err) { if (err.status === 401) signOut(); }
   }, [signOut]);
 
-  useEffect(() => { api("/me").then(setProfile).catch(signOut); refresh(); }, []);
+  useEffect(() => { api("/me").then(setProfile).catch(signOut); api("/weather").then((w) => setWeather(w.summary || "")).catch(() => {}); refresh(); }, []);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
   // Live order tracking: status changes are pushed into the chat and announced if voice is active.
@@ -238,6 +239,7 @@ function Chat({ signOut }) {
             setProfile(updated);
             setProfileOpen(false);
             setLiveKey((k) => k + 1); // reconnect LiveVoice with the new profile rules
+            api("/weather").then((w) => setWeather(w.summary || "")).catch(() => {});
             refresh();
             setMessages((m) => [...m, {
               role: "update",
@@ -251,7 +253,7 @@ function Chat({ signOut }) {
         <div className="messages" aria-live="polite">
           {!messages.length && (
             <div className="empty">
-              <p>{meal.label} — what are you in the mood for?</p>
+              <p>{meal.label}{weather ? ` · ${weather}` : ""} — what are you in the mood for?</p>
               {lastOrder && (
                 <button
                   className="chip on usual"

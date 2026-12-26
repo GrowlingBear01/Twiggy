@@ -15,7 +15,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from . import config, service
 from .db import session_scope
-from .geo import ist_meal_context
+from .geo import now_context
 from .llm import LLM, LLMError
 from .models import ChatState, User
 from .safety import constraints_from_text, is_affirmative
@@ -136,7 +136,7 @@ class Turn:
                 for o in service.history(db, user, 3) if o.status != "CANCELLED") or "none"
             system = SYSTEM.format(
                 diet=cart.diet, allergens=", ".join(cart.excluded_allergens) or "none", city=user.city,
-                budget=user.budget, history=usual, ist_time=ist_meal_context(),
+                budget=user.budget, history=usual, ist_time=now_context(user.lat, user.lng),
                 limit=f"₹{cart.max_total}" if cart.max_total else "none",
                 cart=json.dumps([{"dish_id": i.dish_id, "name": i.name, "qty": i.quantity,
                                   "spice": i.spice_level, "price": i.unit_price} for i in cart.items]) if cart.items else "empty")
