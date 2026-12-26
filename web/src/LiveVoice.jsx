@@ -246,26 +246,36 @@ export default function LiveVoice({ showBar, micOn, hasHistory, onToggleMic, onC
   if (!showBar) {
     if (!preview) return null;
     return (
-      <div className="live-bar">
-        <span className="live-status">Ready to place order from {preview.cart.restaurant_name}</span>
-        <button type="button" className={`primary progress-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
-          {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
-        </button>
+      <div className="live-bar-wrap">
+        <div className="live-bar">
+          <span className="live-dot" />
+          <span className="live-status">Ready to place order from {preview.cart.restaurant_name}</span>
+          <button type="button" className={`primary progress-btn live-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
+            {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="live-bar">
-      <span className="live-dot" />
-      <span className="live-status">{micOn ? `${status} · Listening` : `${status} · Mic muted`}</span>
-      {preview && (
-        <button type="button" className={`primary progress-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
-          {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
-        </button>
-      )}
-      <button type="button" onClick={onToggleMic}>{micOn ? "Mute" : "Unmute"}</button>
-      <button type="button" onClick={onClose}>End live</button>
+    <div className="live-bar-wrap">
+      <div className="live-bar">
+        <span className={`live-dot ${micOn ? "is-listening" : ""}`} />
+        <span className="live-eq" aria-hidden="true">
+          <i className={micOn ? "on" : ""} />
+          <i className={micOn ? "on" : ""} />
+          <i className={micOn ? "on" : ""} />
+        </span>
+        <span className="live-status">{micOn ? `${status} · Listening` : `${status} · Mic muted`}</span>
+        {preview && (
+          <button type="button" className={`primary progress-btn live-btn ${placing ? "busy" : ""}`} disabled={placing} onClick={confirmOrder}>
+            {placing ? "Placing order…" : preview.status === "ready" ? `Confirm order · ₹${preview.cart.total}` : "Accept warning & preview"}
+          </button>
+        )}
+        <button type="button" className="live-btn live-ghost" onClick={onToggleMic}>{micOn ? "Mute" : "Unmute"}</button>
+        <button type="button" className="live-btn live-end" onClick={onClose}>End live</button>
+      </div>
     </div>
   );
 }
