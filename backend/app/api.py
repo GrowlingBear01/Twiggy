@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import re
 import secrets
 import time
 from collections import defaultdict
@@ -9,7 +10,7 @@ from typing import Annotated
 
 import httpx2
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
@@ -312,6 +313,66 @@ async def transcribe(who: Auth, audio: UploadFile = File(...)):
         text = "".join(p.get("text", "") for p in parts).strip()
         return {"text": text}
     raise HTTPException(501, "audio transcription currently requires Gemini (LLM_BASE_URL)")
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1200)
+
+
+_HINGLISH_WORDS = re.compile(
+    r"\b(aap|aapka|aapke|aapko|mujhe|main|mein|hai|hain|nahi|nahin|kya|kaise|kuch|khana|khane|"
+    r"chahiye|bataiye|batao|haan|haa|theek|kar|karo|bhai|yaar|toh|lekin|bahut|bada|sakti|sakta|"
+    r"hoon|hun|aaj|wala|wali|thoda|kam|zyada|zyaada|pehle|baad|abhi|milega|mila|nahi|apna|mera)\b",
+    re.I,
+)
+
+
+def _clean_for_tts(text: str) -> str:
+    text = text.replace("₹", "rupees ")
+    text = re.sub(r"[*_`•⚠️🎶🎤■]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+@router.post("/tts")
+async def tts(body: TtsRequest, who: Auth):
+    """Natural Indian English / Hinglish TTS via Gemini 3.8 Flash-Lite TTS (falls back to edge-tts)."""
+    spoken = _clean_for_tts(body.text)
+    if not spoken:
+        raise HTTPException(400, "nothing to speak")
+
+    if config.LLM_API_KEY and "generativelanguage.googleapis.com" in config.LLM_BASE_URL:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+        payload = {
+            "contents": [{"parts": [{"text": spoken}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}},
+            },
+        }
+        try:
+            async with httpx2.AsyncClient(timeout=30) as client:
+                res = await client.post(url, json=payload, headers={"x-goog-api-key": config.LLM_API_KEY})
+            if res.status_code == 200:
+                parts = (((res.json().get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+                for part in parts:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        audio_bytes = base64.b64decode(inline["data"])
+                        mime = inline.get("mimeType") or inline.get("mime_type") or "audio/wav"
+                        return Response(content=audio_bytes, media_type=mime)
+        except Exception:
+            pass  # fall back to edge-tts below
+
+    import edge_tts
+
+    voice = "hi-IN-SwaraNeural" if len(_HINGLISH_WORDS.findall(spoken)) >= 2 else "en-IN-NeerjaExpressiveNeural"
+
+    async def stream_mp3():
+        async for chunk in edge_tts.Communicate(spoken, voice).stream():
+            if chunk["type"] == "audio":
+                yield chunk["data"]
+
+    return StreamingResponse(stream_mp3(), media_type="audio/mpeg")
 
 
 @router.delete("/chat")

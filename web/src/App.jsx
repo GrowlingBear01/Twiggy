@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getToken, setToken, stream, transcribeAudio } from "./api.js";
+import { api, getToken, setToken, stream } from "./api.js";
 import Auth from "./Auth.jsx";
+import LiveVoice from "./LiveVoice.jsx";
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
-const hasMic = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getToken()));
@@ -41,10 +41,12 @@ function Chat({ signOut }) {
   const [cart, setCart] = useState(null);
   const [orders, setOrders] = useState([]);
   const [speak, setSpeak] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
+  const [liveBarOpen, setLiveBarOpen] = useState(false);
+  const [micOn, setMicOn] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const end = useRef(null);
-  const recorderRef = useRef(null);
+  const liveSendRef = useRef(null);
+  const liveActive = liveBarOpen || speak;
 
   const refresh = useCallback(async () => {
     try {
@@ -57,16 +59,24 @@ function Chat({ signOut }) {
   useEffect(() => { api("/me").then(setProfile).catch(signOut); refresh(); }, []);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
-  // Live order tracking: status changes are pushed into the chat.
+  // Live order tracking: status changes are pushed into the chat and announced if voice is active.
   useEffect(() => {
     const controller = new AbortController();
     (async () => {
       while (!controller.signal.aborted) {
         try {
           await stream("/orders/stream", (order) => {
+            const label = order.status.replaceAll("_", " ").toLowerCase();
             setOrders((all) => [order, ...all.filter((o) => o.order_id !== order.order_id)]
               .sort((a, b) => b.placed_at - a.placed_at));
-            setMessages((m) => [...m, { role: "update", text: `${order.order_id} is now ${order.status.replaceAll("_", " ").toLowerCase()}` }]);
+            setMessages((m) => [...m, { role: "update", text: `${order.order_id} is now ${label}` }]);
+            // Skip duplicate "placed" announcement since place_order already confirmed it.
+            if (liveSendRef.current && order.status !== "PLACED") {
+              liveSendRef.current(
+                `Briefly announce this live order status update in one warm, short sentence, matching the language the user has been using (English or Hinglish): your order from ${order.restaurant_name} is now ${label}.`,
+                { queue: true, orderId: order.order_id }
+              );
+            }
           }, { signal: controller.signal });
         } catch { /* reconnect below */ }
         await new Promise((r) => setTimeout(r, 3000));
@@ -78,17 +88,19 @@ function Chat({ signOut }) {
   async function send(text) {
     if (!text.trim() || busy) return;
     setInput("");
+    if (liveActive && liveSendRef.current?.(text.trim())) {
+      setMessages((m) => [...m, { role: "user", text: text.trim() }]);
+      return;
+    }
     setBusy(true);
     setMessages((m) => [...m, { role: "user", text }, { role: "genie", text: "", steps: [] }]);
     const patch = (fn) => setMessages((m) => {
-      // order updates may be appended meanwhile, so find the last Genie bubble
       const i = m.findLastIndex((x) => x.role === "genie");
       return m.map((x, j) => (j === i ? fn(x) : x));
     });
-    let reply = "";
     try {
       await stream("/chat", (e) => {
-        if (e.type === "token") { reply += e.text; patch((x) => ({ ...x, text: x.text + e.text })); }
+        if (e.type === "token") patch((x) => ({ ...x, text: x.text + e.text }));
         if (e.type === "tool_call") patch((x) => ({ ...x, steps: [...x.steps, { name: e.name, args: e.args }] }));
         if (e.type === "tool_result") {
           patch((x) => ({ ...x, steps: x.steps.map((s, i) => (i === x.steps.length - 1 ? { ...s, ok: e.ok, result: e.result } : s)) }));
@@ -96,84 +108,58 @@ function Chat({ signOut }) {
         }
       }, { body: { message: text } });
     } catch (err) { patch((x) => ({ ...x, text: err.message })); }
-    if (speak && reply) speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*•⚠️]/g, "")));
     setBusy(false);
     refresh();
   }
 
-  async function listen() {
-    if (recorderRef.current) {
-      recorderRef.current.stop();
-      return;
-    }
-    try {
-      const media = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const chunks = [];
-      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
-        .find((m) => MediaRecorder.isTypeSupported(m)) || "";
-      const recorder = mimeType ? new MediaRecorder(media, { mimeType }) : new MediaRecorder(media);
-
-      // Auto-stop after ~1.4s of silence once speech has started.
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = AudioCtx ? new AudioCtx() : null;
-      let rafId = null;
-      if (ctx) {
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        ctx.createMediaStreamSource(media).connect(analyser);
-        const samples = new Uint8Array(analyser.fftSize);
-        let heardSpeech = false;
-        let silenceStart = null;
-        const watchSilence = () => {
-          if (recorder.state !== "recording") return;
-          analyser.getByteTimeDomainData(samples);
-          let peak = 0;
-          for (let i = 0; i < samples.length; i++) {
-            const v = Math.abs(samples[i] - 128) / 128;
-            if (v > peak) peak = v;
-          }
-          const now = performance.now();
-          if (peak > 0.05) {
-            heardSpeech = true;
-            silenceStart = null;
-          } else if (heardSpeech) {
-            if (silenceStart === null) silenceStart = now;
-            else if (now - silenceStart > 1400) {
-              recorder.stop();
-              return;
-            }
-          }
-          rafId = requestAnimationFrame(watchSilence);
-        };
-        rafId = requestAnimationFrame(watchSilence);
-      }
-
-      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-      recorder.onstop = async () => {
-        if (rafId) cancelAnimationFrame(rafId);
-        if (ctx) ctx.close().catch(() => {});
-        media.getTracks().forEach((t) => t.stop());
-        recorderRef.current = null;
-        setListening(false);
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!blob.size) return;
-        setTranscribing(true);
-        try {
-          const text = (await transcribeAudio(blob)).trim();
-          if (text) send(text);
-        } catch (err) {
-          setMessages((m) => [...m, { role: "update", text: `Voice error: ${err.message}` }]);
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      recorderRef.current = recorder;
-      setListening(true);
-      recorder.start();
-    } catch (err) {
-      setMessages((m) => [...m, { role: "update", text: `Mic unavailable: ${err.message}` }]);
+  function toggleMicButton() {
+    if (liveBarOpen) {
+      setLiveBarOpen(false);
+      setMicOn(false);
+    } else {
+      setLiveBarOpen(true);
+      setMicOn(true);
     }
   }
+
+  const handleLiveEvent = useCallback((e) => {
+    if (e.type === "user_transcript") {
+      setMessages((m) => {
+        const last = m[m.length - 1];
+        if (last?.role === "user" && last.live) {
+          return m.map((x, i) => (i === m.length - 1 ? { ...x, text: x.text + e.text } : x));
+        }
+        return [...m, { role: "user", text: e.text, live: true }];
+      });
+    } else if (e.type === "model_transcript") {
+      setMessages((m) => {
+        const last = m[m.length - 1];
+        if (last?.role === "genie" && last.live) {
+          return m.map((x, i) => (i === m.length - 1 ? { ...x, text: x.text + e.text } : x));
+        }
+        return [...m, { role: "genie", text: e.text, steps: [], live: true }];
+      });
+    } else if (e.type === "turn_complete") {
+      setMessages((m) => m.map((x) => (x.live ? { ...x, live: false } : x)));
+    } else if (e.type === "tool_call") {
+      setMessages((m) => {
+        const i = m.findLastIndex((x) => x.role === "genie");
+        if (i === -1) return [...m, { role: "genie", text: "", steps: [{ name: e.name, args: e.args }], live: true }];
+        return m.map((x, j) => (j === i ? { ...x, steps: [...(x.steps || []), { name: e.name, args: e.args }] } : x));
+      });
+    } else if (e.type === "tool_result") {
+      setMessages((m) => {
+        const i = m.findLastIndex((x) => x.role === "genie" && x.steps?.length);
+        if (i === -1) return m;
+        return m.map((x, j) => (j === i ? {
+          ...x,
+          steps: x.steps.map((s, k) => (k === x.steps.length - 1 ? { ...s, ok: e.ok, result: e.result } : s)),
+        } : x));
+      });
+    } else if (e.type === "order") {
+      setMessages((m) => [...m, { role: "update", text: `Order ${e.order.order_id} placed with ${e.order.restaurant_name} · ₹${e.order.total}` }]);
+    }
+  }, []);
 
   async function reset() {
     await api("/chat", { method: "DELETE" });
@@ -213,14 +199,27 @@ function Chat({ signOut }) {
           ))}
           <div ref={end} />
         </div>
+        {liveActive && (
+          <LiveVoice
+            showBar={liveBarOpen}
+            micOn={micOn}
+            onToggleMic={() => setMicOn((v) => !v)}
+            onClose={() => { setLiveBarOpen(false); setMicOn(false); }}
+            onEvent={handleLiveEvent}
+            onRefresh={refresh}
+            onSpeaking={setSpeaking}
+            sendRef={liveSendRef}
+          />
+        )}
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-          {hasMic && (
-            <button type="button" onClick={listen} disabled={busy || transcribing} aria-label={listening ? "Stop recording" : "Speak your order"}>
-              {listening ? "■" : transcribing ? "…" : "🎤"}
-            </button>
-          )}
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={listening ? "Listening… pause to finish" : transcribing ? "Transcribing…" : "Order in English or Hinglish"} aria-label="Message Genie" />
-          <label className="speak"><input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} /> Read aloud</label>
+          <button type="button" className={liveBarOpen ? "primary" : ""} onClick={toggleMicButton} disabled={busy} aria-label={liveBarOpen ? "End live voice" : "Start live voice"}>
+            {liveBarOpen ? "■" : "🎤"}
+          </button>
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={liveBarOpen && micOn ? "Speak or type…" : "Order in English or Hinglish"} aria-label="Message Genie" />
+          <label className="speak">
+            <input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} />
+            {" "}{speaking && !liveBarOpen ? "Speaking…" : "Read aloud"}
+          </label>
           <button className="primary" disabled={busy || !input.trim()}>Send</button>
         </form>
       </section>

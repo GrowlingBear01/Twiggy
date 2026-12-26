@@ -33,6 +33,27 @@ export async function transcribeAudio(blob) {
   return data.text || "";
 }
 
+let currentAudio = null;
+export async function speakText(text) {
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  const clean = text.replace(/[*•⚠️🎶]/g, "").trim();
+  if (!clean) return;
+  try {
+    const res = await fetch("/api/tts", { method: "POST", headers: headers(), body: JSON.stringify({ text: clean }) });
+    if (!res.ok) throw new Error(res.statusText);
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    currentAudio = audio;
+    audio.onended = () => { URL.revokeObjectURL(url); if (currentAudio === audio) currentAudio = null; };
+    await audio.play();
+  } catch {
+    speechSynthesis.speak(new SpeechSynthesisUtterance(clean));
+  }
+}
+
 // Server-sent events over fetch, because EventSource cannot send an Authorization header.
 export async function stream(path, onEvent, { body, signal } = {}) {
   const res = await fetch(`/api${path}`, { method: body ? "POST" : "GET", headers: headers(), body: body && JSON.stringify(body), signal });

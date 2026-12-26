@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import router
 from .config import ROOT
+from .live import router as live_router
 from .mcp_server import build_mcp, mcp_asgi_app
 from .seed import init_db
 from .service import CommerceError
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
     app.include_router(router)
+    app.include_router(live_router)
 
     @app.exception_handler(CommerceError)
     def commerce_error(_: Request, exc: CommerceError):

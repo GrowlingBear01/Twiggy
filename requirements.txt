@@ -6,3 +6,5 @@ mcp>=2.3,<3
 httpx2>=2.0
 psycopg[binary]>=3.2
 pytest>=8
+edge-tts>=7.0
+websockets>=14

@@ -31,6 +31,7 @@ MCP_URL = os.getenv("MCP_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mc
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
+LLM_LIVE_MODEL = os.getenv("LLM_LIVE_MODEL", "gemini-live-1")
 # USD per million tokens, used only for the eval cost report.
 LLM_PRICE_INPUT = float(os.getenv("LLM_PRICE_INPUT", "0"))
 LLM_PRICE_OUTPUT = float(os.getenv("LLM_PRICE_OUTPUT", "0"))
