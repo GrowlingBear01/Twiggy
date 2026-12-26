@@ -2,8 +2,43 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, getToken, setToken, stream } from "./api.js";
 import Auth from "./Auth.jsx";
 import LiveVoice from "./LiveVoice.jsx";
+import ProfileDrawer from "./ProfileDrawer.jsx";
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+
+function getMealSuggestions(diet) {
+  const istMinutes = (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
+  const hour = Math.floor(istMinutes / 60);
+  const nonVeg = diet === "nonveg";
+  if (hour >= 5 && hour < 11) {
+    return { label: "Good morning", chips: ["A light breakfast under ₹200", "Masala dosa", "Something quick for breakfast"] };
+  }
+  if (hour >= 11 && hour < 16) {
+    return {
+      label: "Lunch time",
+      chips: nonVeg
+        ? ["Chicken biryani for one", "A light lunch under ₹300", "Something spicy under ₹300"]
+        : ["A light veg lunch", "Something spicy under ₹300", "Paneer dish under ₹300"],
+    };
+  }
+  if (hour >= 16 && hour < 19) {
+    return { label: "Evening snacks", chips: ["Quick evening snack under ₹200", "Something spicy and light", "A sweet dessert under ₹200"] };
+  }
+  if (hour >= 19 && hour < 23) {
+    return {
+      label: "Dinner time",
+      chips: nonVeg
+        ? ["Chicken biryani for two", "Spicy dinner under ₹350", "Something comforting for dinner"]
+        : ["Spicy veg dinner under ₹350", "North Indian dinner under ₹400", "A light dinner under ₹300"],
+    };
+  }
+  return {
+    label: "Late-night cravings",
+    chips: nonVeg
+      ? ["Something spicy under ₹300", "Quick snack under ₹200", "Chicken roll or biryani"]
+      : ["Something spicy under ₹300", "Quick snack under ₹200", "A dessert under ₹250"],
+  };
+}
 
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getToken()));
@@ -44,9 +79,13 @@ function Chat({ signOut }) {
   const [liveBarOpen, setLiveBarOpen] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [liveKey, setLiveKey] = useState(0);
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const liveActive = liveBarOpen || speak;
+  const lastOrder = orders.find((o) => o.status !== "CANCELLED");
+  const meal = getMealSuggestions(profile?.diet || "veg");
 
   const refresh = useCallback(async () => {
     try {
@@ -182,17 +221,46 @@ function Chat({ signOut }) {
     <div className="layout">
       <header>
         <h1>Genie <small>by Twiggy</small></h1>
-        {profile && <span className="who">{profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`}</span>}
+        {profile && (
+          <button type="button" className="who-btn" onClick={() => setProfileOpen(true)} title="Edit city, diet, allergies, budget">
+            {profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`} · ₹{profile.budget}
+          </button>
+        )}
         <button onClick={reset}>New chat</button>
         <button onClick={signOut}>Log out</button>
       </header>
+
+      {profileOpen && profile && (
+        <ProfileDrawer
+          profile={profile}
+          onClose={() => setProfileOpen(false)}
+          onSaved={(updated, cityChanged) => {
+            setProfile(updated);
+            setProfileOpen(false);
+            setLiveKey((k) => k + 1); // reconnect LiveVoice with the new profile rules
+            refresh();
+            setMessages((m) => [...m, {
+              role: "update",
+              text: `Profile updated: ${updated.city} · ${updated.diet}${updated.allergens.length ? ` · no ${updated.allergens.join(", ")}` : ""} · ₹${updated.budget}${cityChanged ? " (cart cleared for new city)" : ""}`,
+            }]);
+          }}
+        />
+      )}
 
       <section className="chat">
         <div className="messages" aria-live="polite">
           {!messages.length && (
             <div className="empty">
-              <p>What are you in the mood for?</p>
-              {["Something spicy under ₹300", "A light veg lunch", "Chicken biryani for two"].map((s) => (
+              <p>{meal.label} — what are you in the mood for?</p>
+              {lastOrder && (
+                <button
+                  className="chip on usual"
+                  onClick={() => send(`Order my usual from ${lastOrder.restaurant_name}: ${lastOrder.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}`)}
+                >
+                  Your usual: {lastOrder.items[0]?.name}{lastOrder.items.length > 1 ? ` +${lastOrder.items.length - 1}` : ""} · {lastOrder.restaurant_name}
+                </button>
+              )}
+              {meal.chips.map((s) => (
                 <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
               ))}
             </div>
@@ -207,6 +275,7 @@ function Chat({ signOut }) {
         </div>
         {liveActive && (
           <LiveVoice
+            key={liveKey}
             showBar={liveBarOpen}
             micOn={micOn}
             hasHistory={messages.length > 0}

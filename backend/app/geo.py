@@ -26,3 +26,20 @@ def within_hours(open_hours: str, now: datetime | None = None) -> bool:
     start, end = (int(h) * 60 + int(m) for h, m in (part.split(":") for part in open_hours.split("-")))
     minute = now.hour * 60 + now.minute
     return start <= minute < end if start < end else (minute >= start or minute < end)
+
+
+def ist_meal_context(now: datetime | None = None) -> str:
+    """Current IST time and meal window so suggestions match Indian meal times on any server."""
+    now = (now or datetime.now(IST)).astimezone(IST)
+    h = now.hour
+    if 5 <= h < 11:
+        window = "breakfast / morning"
+    elif 11 <= h < 16:
+        window = "lunch / afternoon"
+    elif 16 <= h < 19:
+        window = "evening snacks"
+    elif 19 <= h < 23:
+        window = "dinner / evening"
+    else:
+        window = "late-night cravings"
+    return f"{now.strftime('%I:%M %p')} IST ({window})"

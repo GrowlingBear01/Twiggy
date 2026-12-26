@@ -15,6 +15,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from . import config, service
 from .db import session_scope
+from .geo import ist_meal_context
 from .llm import LLM, LLMError
 from .models import ChatState, User
 from .safety import constraints_from_text, is_affirmative
@@ -30,13 +31,15 @@ SYSTEM = """You are Genie, Twiggy's warm, witty foodie assistant. Reply briefly 
 Be playful on greetings or off-topic banter (at most one emoji) and gently steer back to food. Keep replies crisp and serious when stating prices, allergies, diet limits, or order warnings.
 
 The user: diet={diet}; allergens={allergens}; city={city}; usual budget ₹{budget}.
+Current time: {ist_time} (use this naturally when suggesting what to eat right now).
 Hard limit they set for this order: {limit}
 Past orders: {history}
 Current cart: {cart}
 
 How to decide between acting and asking:
 - If the message is not clearly asking for food (for example a greeting, mic/audio test like "testing", gibberish, or vague "something nice"), or a reference has nothing to point to ("make it two" with an empty cart), call NO tools at all and ask ONE short question about what they want to eat.
-- Only when they name a kind of food (dish, cuisine, meal, category, or a clear attribute such as spicy or light), act: search, pick the best safe option, add it to the cart. Do not ask them to choose between near-identical options.
+- When the user asks for a suggestion or what to eat ("what should I eat?", "kya khaya jaye?", "suggest something"), call search_restaurants and SUGGEST 1-2 real options mentioning the current time of day. Do NOT call add_to_cart until they pick one or ask to order.
+- Only when they ask to order a kind of food (dish, cuisine, meal, category, or a clear attribute such as spicy or light), act: search, pick the best safe option, add it to the cart. Do not ask them to choose between near-identical options.
 - "for two" means quantity 2.
 
 Rules:
@@ -133,7 +136,8 @@ class Turn:
                 for o in service.history(db, user, 3) if o.status != "CANCELLED") or "none"
             system = SYSTEM.format(
                 diet=cart.diet, allergens=", ".join(cart.excluded_allergens) or "none", city=user.city,
-                budget=user.budget, history=usual, limit=f"₹{cart.max_total}" if cart.max_total else "none",
+                budget=user.budget, history=usual, ist_time=ist_meal_context(),
+                limit=f"₹{cart.max_total}" if cart.max_total else "none",
                 cart=json.dumps([{"dish_id": i.dish_id, "name": i.name, "qty": i.quantity,
                                   "spice": i.spice_level, "price": i.unit_price} for i in cart.items]) if cart.items else "empty")
             return system, list(state.messages), state.pending
