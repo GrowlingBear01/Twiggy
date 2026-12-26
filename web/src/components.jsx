@@ -107,6 +107,60 @@ export function MenuButton({ items }) {
   );
 }
 
+export const ALLERGEN_ITEMS = [
+  { id: "dairy", icon: "🥛", label: "dairy" },
+  { id: "gluten", icon: "🌾", label: "gluten" },
+  { id: "soy", icon: "🫘", label: "soy" },
+  { id: "peanut", icon: "🥜", label: "peanut" },
+  { id: "tree_nut", icon: "🌰", label: "tree nut" },
+  { id: "egg", icon: "🥚", label: "egg" },
+  { id: "shellfish", icon: "🦐", label: "shellfish" },
+];
+
+export function AllergyStrip({ selected, onToggle }) {
+  const ref = useRef(null);
+  const dragRef = useRef({ active: false, startX: 0, scrollLeft: 0, moved: false });
+
+  const onPointerDown = (e) => {
+    if (!ref.current) return;
+    dragRef.current = { active: true, startX: e.clientX, scrollLeft: ref.current.scrollLeft, moved: false };
+  };
+
+  const onPointerMove = (e) => {
+    if (!dragRef.current.active || !ref.current) return;
+    const dx = e.clientX - dragRef.current.startX;
+    if (Math.abs(dx) > 5) dragRef.current.moved = true;
+    ref.current.scrollLeft = dragRef.current.scrollLeft - dx;
+  };
+
+  const onPointerUp = () => { dragRef.current.active = false; };
+
+  return (
+    <div
+      ref={ref}
+      className="allergy-strip"
+      role="group"
+      aria-label="Allergies"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      {ALLERGEN_ITEMS.map((a) => (
+        <button
+          type="button"
+          key={a.id}
+          className={selected.includes(a.id) ? "chip on" : "chip"}
+          onClick={() => { if (!dragRef.current.moved) onToggle(a.id); }}
+        >
+          <span aria-hidden="true">{a.icon}</span> {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SkeletonCard() {
   return (
     <div className="card skel-card" aria-hidden="true">

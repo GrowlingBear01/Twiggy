@@ -3,6 +3,9 @@
 Tool outputs never contain restaurant-written free text, and no tool can change the
 delivery address or loosen a dietary constraint.
 """
+import json
+import time
+from collections import defaultdict
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
@@ -17,6 +20,9 @@ from pydantic import Field
 from . import auth, config, schemas, service
 from .db import session_scope
 from .models import User
+
+
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 
 
 class _Verifier:
@@ -49,6 +55,12 @@ def build_mcp() -> MCPServer:
         token = get_access_token()
         if token is None:
             raise ToolError("UNAUTHENTICATED: send a bearer token")
+        now = time.time()
+        bucket = [t for t in _RATE_BUCKETS[token.client_id] if t > now - 60]
+        if len(bucket) >= 120:
+            raise ToolError("RATE_LIMITED: too many MCP requests; slow down for a few seconds")
+        bucket.append(now)
+        _RATE_BUCKETS[token.client_id] = bucket
         try:
             with session_scope() as db:
                 return fn(db, db.get(User, int(token.client_id)))
@@ -139,6 +151,39 @@ def build_mcp() -> MCPServer:
     def cancel_order(order_id: str) -> schemas.OrderOut:
         """Cancel an order that is still PLACED or ACCEPTED."""
         return run(lambda db, user: service.cancel(db, user, order_id))
+
+    @mcp.resource("twiggy://profile")
+    def profile_resource() -> str:
+        """Read-only dietary profile, allergens, city, and usual budget for the authenticated user."""
+        def go(db, user):
+            cart = service.cart_view(db, user)
+            return json.dumps({
+                "city": user.city,
+                "diet": cart.diet,
+                "allergens": cart.excluded_allergens,
+                "budget": user.budget,
+                "cart_max_total": cart.max_total,
+            })
+        return run(go)
+
+    @mcp.prompt()
+    def order_safe_meal(craving: str, max_price: str = "300") -> str:
+        """Guide an assistant to search, preview, and ask before ordering a safe meal."""
+        return (
+            f"Find an open restaurant in my city with a safe dish matching '{craving}' under ₹{max_price}. "
+            "Respect my profile diet and allergens strictly (read twiggy://profile if helpful). "
+            "Add the best option to my cart, call preview_order, show me the total and ETA, "
+            "and WAIT for my explicit 'yes' before calling place_order."
+        )
+
+    @mcp.prompt()
+    def reorder_usual() -> str:
+        """Check the user's most recent order and safely preview a reorder."""
+        return (
+            "Call track_order with no order_id to check my most recent order. "
+            "If it is safe and available, search for the same dish, add it to my cart, "
+            "call preview_order, and ask for my explicit 'yes' before calling place_order."
+        )
 
     return mcp
 

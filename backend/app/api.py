@@ -43,6 +43,8 @@ def as_user(user_id: int, fn):
 
 
 class Signup(BaseModel):
+    first_name: str = Field(min_length=1, max_length=50)
+    last_name: str = Field(min_length=1, max_length=50)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
     password: str = Field(min_length=8, max_length=200)
     city: str
@@ -60,6 +62,8 @@ class Login(BaseModel):
 
 
 class ProfilePatch(BaseModel):
+    first_name: str | None = Field(None, min_length=1, max_length=50)
+    last_name: str | None = Field(None, min_length=1, max_length=50)
     city: str | None = None
     address: str | None = None
     lat: float | None = Field(None, ge=-90, le=90)
@@ -96,7 +100,7 @@ class ChatRequest(BaseModel):
 
 
 def _profile(user: User) -> dict:
-    return {k: getattr(user, k) for k in ("email", "city", "address", "lat", "lng", "diet", "allergens", "budget")}
+    return {k: getattr(user, k) for k in ("first_name", "last_name", "email", "city", "address", "lat", "lng", "diet", "allergens", "budget")}
 
 
 @router.post("/auth/signup")

@@ -377,11 +377,12 @@ function Chat({ signOut }) {
         <h1>Genie <small>by Twiggy</small></h1>
         <div className="header-spacer" />
         {profile && (
-          <button type="button" className="who-btn" onClick={() => setProfileOpen(true)} title="Edit city, diet, allergies, budget">
-            {profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`} · ₹{profile.budget}
+          <button type="button" className="avatar-btn" onClick={() => setProfileOpen(true)} title={`Account · ${profile.first_name || profile.email}`} aria-label="Account and profile">
+            {(profile.first_name || profile.email || "U")[0].toUpperCase()}
           </button>
         )}
         <MenuButton items={[
+          { label: "Account & profile", onClick: () => setProfileOpen(true) },
           { label: "Group order", onClick: startGroupOrder },
           { label: "New chat", onClick: reset },
           { label: "Log out", onClick: signOut, danger: true },
@@ -410,7 +411,7 @@ function Chat({ signOut }) {
         <div className="messages" aria-live="polite">
           {!messages.length && (
             <div className="empty">
-              <p>{meal.label}{weather ? ` · ${weather}` : ""} — what are you in the mood for?</p>
+              <p>{meal.label}{profile?.first_name ? `, ${profile.first_name}` : ""}{weather ? ` · ${weather}` : ""} — what are you in the mood for?</p>
               {lastOrder && (
                 <button
                   className="chip on usual"

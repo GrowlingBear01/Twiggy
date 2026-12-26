@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, setToken } from "./api.js";
-
-const ALLERGENS = ["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"];
+import { AllergyStrip, GlidingTabs } from "./components.jsx";
 
 export default function Auth({ onDone }) {
-  const [signup, setSignup] = useState(true);
+  const [mode, setMode] = useState("signup");
+  const signup = mode === "signup";
   const [cities, setCities] = useState([]);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ email: "", password: "", city: "Bengaluru", diet: "veg", allergens: [], budget: 500, address: "" });
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState({ first_name: "", last_name: "", email: "", password: "", city: "Bengaluru", diet: "veg", allergens: [], budget: 500, address: "" });
 
   useEffect(() => { api("/cities").then(setCities).catch(() => {}); }, []);
   const field = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
@@ -15,22 +16,41 @@ export default function Auth({ onDone }) {
 
   async function submit(e) {
     e.preventDefault();
+    if (submitting) return;
     setError("");
+    setSubmitting(true);
     try {
       const body = signup
-        ? { ...form, budget: Number(form.budget), address: form.address || null }
+        ? { ...form, first_name: form.first_name.trim(), last_name: form.last_name.trim(), budget: Number(form.budget), address: form.address || null }
         : { email: form.email, password: form.password };
       const data = await api(signup ? "/auth/signup" : "/auth/login", { method: "POST", body });
       setToken(data.token);
       onDone();
     } catch (err) { setError(err.message); }
+    finally { setSubmitting(false); }
   }
 
   return (
     <main className="auth">
       <form onSubmit={submit}>
-        <h1>Genie <small>by Twiggy</small></h1>
-        <p>Say what you feel like eating. Your diet and allergies are checked on every dish.</p>
+        <div>
+          <h1>Genie <small>by Twiggy</small></h1>
+          <p className="muted">Your diet and allergies are checked in code on every dish.</p>
+        </div>
+        <GlidingTabs
+          active={mode}
+          onChange={(next) => { setMode(next); setError(""); }}
+          tabs={[
+            { id: "signup", label: "Create account" },
+            { id: "login", label: "Log in" },
+          ]}
+        />
+        {signup && (
+          <div className="row">
+            <label>First name<input required maxLength={50} placeholder="Ranjeet" {...field("first_name")} /></label>
+            <label>Surname<input required maxLength={50} placeholder="Singh" {...field("last_name")} /></label>
+          </div>
+        )}
         <label>Email<input type="email" required {...field("email")} /></label>
         <label>Password<input type="password" required minLength={8} {...field("password")} /></label>
         {signup && (<>
@@ -41,21 +61,18 @@ export default function Auth({ onDone }) {
               <option value="eggetarian">Eggetarian</option><option value="nonveg">Non-veg</option>
             </select></label>
           </div>
-          <label>Delivery address<input placeholder="Defaults to the city centre" {...field("address")} /></label>
-          <label>Usual budget (₹)<input type="number" min="1" required {...field("budget")} /></label>
+          <div className="row">
+            <label>Delivery address<input placeholder="City centre" {...field("address")} /></label>
+            <label className="budget-col">Usual budget (₹)<input type="number" min="1" required {...field("budget")} /></label>
+          </div>
           <fieldset>
             <legend>Allergies</legend>
-            {ALLERGENS.map((a) => (
-              <button type="button" key={a} className={form.allergens.includes(a) ? "chip on" : "chip"} onClick={() => toggle(a)}>
-                {a.replace("_", " ")}
-              </button>
-            ))}
+            <AllergyStrip selected={form.allergens} onToggle={toggle} />
           </fieldset>
         </>)}
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary">{signup ? "Create account" : "Log in"}</button>
-        <button type="button" className="link" onClick={() => setSignup(!signup)}>
-          {signup ? "I already have an account" : "Create a new account"}
+        <button className="primary send-btn" disabled={submitting}>
+          {submitting ? <span className="spinner" aria-label="Submitting" /> : signup ? "Create account" : "Log in"}
         </button>
       </form>
     </main>

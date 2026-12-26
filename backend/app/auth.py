@@ -39,7 +39,7 @@ def user_id_for_token(db, token: str) -> int | None:
 
 
 def create_user(db, *, email, password, city, diet="nonveg", allergens=(), budget=500,
-                address=None, lat=None, lng=None) -> User:
+                address=None, lat=None, lng=None, first_name="", last_name="") -> User:
     city = next((c for c in CITY_CENTRES if c.lower() == city.strip().lower()), None)
     if city is None:
         raise ValueError(f"city must be one of {', '.join(CITY_CENTRES)}")
@@ -50,6 +50,7 @@ def create_user(db, *, email, password, city, diet="nonveg", allergens=(), budge
     centre = CITY_CENTRES[city]
     user = User(
         email=email.lower(), password_hash=hash_password(password), city=city, diet=diet,
+        first_name=first_name.strip(), last_name=last_name.strip(),
         allergens=normalise_allergens(allergens), budget=budget,
         address=address or f"City centre, {city}",
         lat=lat if lat is not None else centre[0], lng=lng if lng is not None else centre[1],

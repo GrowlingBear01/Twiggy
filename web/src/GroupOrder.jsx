@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, getToken } from "./api.js";
-
-const ALLERGENS = ["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"];
+import { AllergyStrip } from "./components.jsx";
 
 function getMemberToken() {
   try {
@@ -195,11 +194,7 @@ export default function GroupOrder({ code }) {
               </div>
               <fieldset className="group-allergens">
                 <legend>Allergies (enforced when you add)</legend>
-                {ALLERGENS.map((a) => (
-                  <button type="button" key={a} className={allergens.includes(a) ? "chip on" : "chip"} onClick={() => toggleAllergen(a)}>
-                    {a.replace("_", " ")}
-                  </button>
-                ))}
+                <AllergyStrip selected={allergens} onToggle={toggleAllergen} />
               </fieldset>
             </div>
 
