@@ -427,7 +427,7 @@ function Chat({ signOut }) {
           {messages.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
               {m.steps && <Trace steps={m.steps} />}
-              {m.text ? <div className="bubble"><Rich text={m.text.trim()} /></div> : <div className="bubble typing">Thinking…</div>}
+              {m.text ? <div className="bubble"><Rich text={m.text.trim()} /></div> : <div className="bubble typing" aria-label="Thinking"><span className="dots"><i /><i /><i /></span></div>}
             </div>
           ))}
           <div ref={end} />
@@ -455,7 +455,9 @@ function Chat({ signOut }) {
             <input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} />
             {" "}{speaking && !liveBarOpen ? "Speaking…" : "Read aloud"}
           </label>
-          <button className="primary" disabled={busy || !input.trim()}>Send</button>
+          <button className="primary send-btn" disabled={busy || !input.trim()}>
+            {busy ? <span className="spinner" aria-label="Sending" /> : "Send"}
+          </button>
         </form>
       </section>
 
@@ -479,7 +481,30 @@ function Chat({ signOut }) {
           ) : sideTab === "cart" ? (
             <>
               <div className="card">
-                <h2>Your cart</h2>
+                <div className="drawer-head cart-head">
+                  <h2>Your cart</h2>
+                  {cart && (
+                    <button
+                      type="button"
+                      className={`shield-pill ${overLimit ? "danger open" : ""}`}
+                      aria-label={overLimit ? `Over your ₹${cart.max_total} limit` : `Guard active: ${cart.diet}`}
+                    >
+                      <span className="shield-icon" aria-hidden="true">{overLimit ? "⚠" : "🛡"}</span>
+                      <span className="shield-text">
+                        {overLimit ? (
+                          <>Over ₹{cart.max_total} limit (₹{cart.total})</>
+                        ) : (
+                          <>
+                            {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
+                            {(blockedCount > 0 || hiddenUnsafe > 0) && (
+                              <> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  )}
+                </div>
                 {cart?.items.length ? (<>
                   <p className="muted">{cart.restaurant_name} · about {cart.eta_minutes} min</p>
                   {cart.items.map((i) => (
@@ -530,20 +555,6 @@ function Chat({ signOut }) {
                     <HoldButton label="Hold to empty cart" onConfirm={emptyCart} />
                   </div>
                 </>) : <p className="muted">Empty</p>}
-                {cart && (
-                  <div className={`shield-pill ${overLimit ? "danger" : ""}`}>
-                    {overLimit ? (
-                      <>⚠ Over your ₹{cart.max_total} limit (₹{cart.total}) — lower qty or empty cart</>
-                    ) : (
-                      <>
-                        🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
-                        {(blockedCount > 0 || hiddenUnsafe > 0) && (
-                          <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
               </div>
               {upsells.length > 0 && (
                 <div className="card">
