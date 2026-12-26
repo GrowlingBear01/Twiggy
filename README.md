@@ -24,7 +24,12 @@ The database is created and seeded on first start. The API and MCP server work w
 
 For UI development, run `npm run dev` in `web/` alongside the server.
 
-## Get a test token
+## Test logins
+
+No hardcoded shared passwords are stored in the repo. You can test instantly in either of two ways:
+
+1. **Web app sign-up (`/`):** Click **Create account** and enter any email/password (8+ chars), name, city, diet, allergies, and usual budget. Profile details can be edited live anytime via the avatar menu → **Account & profile**.
+2. **Fresh API / MCP bearer token:** Mint an isolated test user with exact dietary constraints via `POST /api/eval/token`:
 
 ```bash
 curl -X POST http://localhost:8000/api/eval/token \
@@ -34,6 +39,19 @@ curl -X POST http://localhost:8000/api/eval/token \
 ```
 
 `diet`: `veg` | `jain` | `eggetarian` | `nonveg`. Each call creates a fresh user. The endpoint is open because the graders require it; set `ENABLE_EVAL_TOKEN=false` outside grading.
+
+## Feature status
+
+| Area | Status | Notes |
+|---|---|---|
+| **M1** Commerce REST API & seed dataset | ✅ Done | 6 cities, 120 kitchens, 3,000 allergen-tagged dishes |
+| **M2** Remote Streamable HTTP MCP (`/mcp`) | ✅ Done | Bearer auth, rate limit (120 req/min), exact 8 required tools + `twiggy://profile` resource & prompts |
+| **M3** Code-level safety guardrails | ✅ Done | Diet, allergens, closed kitchens, budget & single-use confirmation ID enforced in `service.py` |
+| **M4** Twiggu web agent (`/api/chat`) | ✅ Done | SSE streaming, tool trace, `seen_searches` duplicate guard, `place_order` hidden from LLM |
+| **M5** Automated tests & evals | ✅ Done | `pytest` **22/22 passing**; 40-intent eval **35/40 (88%)**, **0 violations** |
+| **M6** Docker deployment readiness | ✅ Done | Multi-stage Node 22 + Python 3.13 slim, non-root `appuser`, HTTP security headers |
+| **G1–G3** Live tracking, cancel, Hinglish & UX | ✅ Done | SSE order updates, Hold-to-cancel, Hinglish chat/voice, toast updates on new chat |
+| **Bonus** Twiggu Workspace UI & Voice | ✅ Done | 3-column collapsible chat history, transparent Twiggu mascot SVG, time-of-day Hairline figures, Espresso Night Mode ripple, dedicated Insights view, unified multi-kitchen cart, Live Voice (`WS /api/live`), Group Orders (`/group/<CODE>`) |
 
 ## Connect an MCP client
 
@@ -112,3 +130,9 @@ The `Dockerfile` builds the UI and server into one image (Render, Railway, Fly.i
 - `is_open: false` is always enforced. Opening hours are enforced only with `ENFORCE_OPEN_HOURS=true`, so tests behave the same at any hour.
 - No delivery fees or taxes; totals are item prices.
 - Voice uses Gemini Live API (`WS /api/live`), with `POST /api/transcribe` (Gemini audio) and `POST /api/tts` (`gemini-3.8-flash-lite-tts` + `edge-tts` fallback) also available.
+
+## AI usage log
+
+- **Tools used:** Antigravity coding assistant for backend/frontend scaffolding, test & eval scripts, UI polish, and security/QA audits.
+- **Runtime LLM models verified:** `gemini-3.5-flash-lite` (text agent & Hinglish transcription), `gemini-live-1` (Live Voice WebSocket, `Aoede` voice), `gemini-3.8-flash-lite-tts` (TTS fallback with `edge-tts`).
+- **Key human-driven fixes & decisions:** Enforced all diet/allergen/budget/confirmation checks in Python rather than prompts; added the `seen_searches` duplicate guard after eval `#34`; separated Group Orders and `check_delivery_partner` from the 8 required `/mcp` tools; added per-chat history and a client-side unified multi-kitchen cart to preserve the single-restaurant MCP contract; fixed `DELETE /api/chat` cart wiping, order-update hijacking of New chat, and legacy CSS bleed during the Twiggu Workspace redesign.
