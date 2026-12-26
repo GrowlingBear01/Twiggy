@@ -388,7 +388,6 @@ async def tts(body: TtsRequest, who: Auth):
 def reset_chat(who: Auth):
     def go(db, user):
         db.execute(delete(ChatState).where(ChatState.user_id == user.id))
-        service.clear_cart(db, user)
         service.reset_constraints(db, user)
         return {"ok": True}
     return as_user(who[0], go)

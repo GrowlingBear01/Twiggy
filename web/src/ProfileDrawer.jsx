@@ -87,21 +87,21 @@ export default function ProfileDrawer({ profile, onClose, onSaved }) {
         ) : (
           <form className="drawer-form" onSubmit={save}>
             <div className="row">
-              <label>First name
-                <input maxLength={50} value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} placeholder="First name" />
+              <label htmlFor="prof-first">First name
+                <input id="prof-first" name="first_name" maxLength={50} autoComplete="given-name" value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} placeholder="First name" />
               </label>
-              <label>Surname
-                <input maxLength={50} value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} placeholder="Surname" />
+              <label htmlFor="prof-last">Surname
+                <input id="prof-last" name="last_name" maxLength={50} autoComplete="family-name" value={form.last_name} onChange={(e) => setForm({ ...form, last_name: e.target.value })} placeholder="Surname" />
               </label>
             </div>
             <div className="row">
-              <label>City
-                <select value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
+              <label htmlFor="prof-city">City
+                <select id="prof-city" name="city" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}>
                   {cities.map((c) => <option key={c}>{c}</option>)}
                 </select>
               </label>
-              <label>Diet
-                <select value={form.diet} onChange={(e) => setForm({ ...form, diet: e.target.value })}>
+              <label htmlFor="prof-diet">Diet
+                <select id="prof-diet" name="diet" value={form.diet} onChange={(e) => setForm({ ...form, diet: e.target.value })}>
                   <option value="veg">Vegetarian</option>
                   <option value="jain">Jain</option>
                   <option value="eggetarian">Eggetarian</option>
@@ -109,11 +109,11 @@ export default function ProfileDrawer({ profile, onClose, onSaved }) {
                 </select>
               </label>
             </div>
-            <label>Delivery address
-              <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Leave as-is or enter new address" />
+            <label htmlFor="prof-address">Delivery address
+              <input id="prof-address" name="address" autoComplete="street-address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Leave as-is or enter new address" />
             </label>
-            <label>Usual budget (₹)
-              <input type="number" min="1" required value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
+            <label htmlFor="prof-budget">Usual budget (₹)
+              <input id="prof-budget" name="budget" type="number" min="1" required value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} />
             </label>
             <fieldset>
               <legend>Allergies</legend>

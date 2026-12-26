@@ -3,8 +3,12 @@ import { api, getToken, setToken, stream } from "./api.js";
 import Auth from "./Auth.jsx";
 import { GlidingTabs, HoldButton, MenuButton, SkeletonCard } from "./components.jsx";
 import GroupOrder from "./GroupOrder.jsx";
+import { OrderRouteFigure, MealFigure, TiffinFigure } from "./HairlineFigures.jsx";
+import InsightsView from "./InsightsView.jsx";
 import LiveVoice from "./LiveVoice.jsx";
 import ProfileDrawer from "./ProfileDrawer.jsx";
+import { getInitialTheme, toggleThemeWithRipple } from "./theme.js";
+import TwigguMascot from "./TwigguMascot.jsx";
 
 const GROUP_MATCH = window.location.pathname.match(/^\/group\/([A-Za-z0-9]+)\/?$/);
 
@@ -32,10 +36,11 @@ function getMealSuggestions(diet) {
   const hour = Math.floor(istMinutes / 60);
   const nonVeg = diet === "nonveg";
   if (hour >= 5 && hour < 11) {
-    return { label: "Good morning", chips: ["A light breakfast under ₹200", "Masala dosa", "Something quick for breakfast"] };
+    return { period: "morning", label: "Good morning", chips: ["A light breakfast under ₹200", "Masala dosa", "Something quick for breakfast"] };
   }
   if (hour >= 11 && hour < 16) {
     return {
+      period: "lunch",
       label: "Lunch time",
       chips: nonVeg
         ? ["Chicken biryani for one", "A light lunch under ₹300", "Something spicy under ₹300"]
@@ -43,10 +48,11 @@ function getMealSuggestions(diet) {
     };
   }
   if (hour >= 16 && hour < 19) {
-    return { label: "Evening snacks", chips: ["Quick evening snack under ₹200", "Something spicy and light", "A sweet dessert under ₹200"] };
+    return { period: "evening", label: "Evening snacks", chips: ["Quick evening snack under ₹200", "Something spicy and light", "A sweet dessert under ₹200"] };
   }
   if (hour >= 19 && hour < 23) {
     return {
+      period: "dinner",
       label: "Dinner time",
       chips: nonVeg
         ? ["Chicken biryani for two", "Spicy dinner under ₹350", "Something comforting for dinner"]
@@ -54,11 +60,44 @@ function getMealSuggestions(diet) {
     };
   }
   return {
+    period: "latenight",
     label: "Late-night cravings",
     chips: nonVeg
       ? ["Something spicy under ₹300", "Quick snack under ₹200", "Chicken roll or biryani"]
       : ["Something spicy under ₹300", "Quick snack under ₹200", "A dessert under ₹250"],
   };
+}
+
+function WeatherGlyph({ weather, period }) {
+  const w = (weather || "").toLowerCase();
+  if (/rain|drizzle|shower|storm/.test(w)) {
+    return (
+      <svg className="wx-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4.2 10.2h7.4a2.4 2.4 0 0 0 .3-4.78 3.6 3.6 0 0 0-6.8-.9A2.6 2.6 0 0 0 4.2 10.2Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        <path d="M6 12.2l-.7 1.8M9 12.2l-.7 1.8M11.6 12.2l-.7 1.8" stroke="var(--accent)" strokeWidth="1.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (/cloud|overcast|fog|mist|haze/.test(w)) {
+    return (
+      <svg className="wx-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3.8 11.2h8.2a2.5 2.5 0 0 0 .25-4.98 3.7 3.7 0 0 0-7-.85 2.8 2.8 0 0 0-1.45 5.83Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (period === "latenight" || period === "dinner") {
+    return (
+      <svg className="wx-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M10.8 2.9A5.2 5.2 0 1 0 13.1 10.4a4.2 4.2 0 1 1-2.3-7.5Z" stroke="var(--accent)" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="wx-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="3" stroke="var(--accent)" strokeWidth="1.2" />
+      <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 export default function App() {
@@ -113,9 +152,101 @@ function Chat({ signOut }) {
   const [cartPreview, setCartPreview] = useState(null);
   const [cartCheckoutBusy, setCartCheckoutBusy] = useState(false);
   const [cartCheckoutErr, setCartCheckoutErr] = useState("");
+  const [toast, setToast] = useState(null);
+  const [theme, setTheme] = useState(getInitialTheme);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [threadId, setThreadId] = useState(() => `t_${Date.now()}`);
+  const [history, setHistory] = useState([]);
+  const [kitchenBaskets, setKitchenBaskets] = useState({});
   const end = useRef(null);
   const liveSendRef = useRef(null);
+  const hasMessagesRef = useRef(false);
+  const toastTimerRef = useRef(null);
   const liveActive = liveBarOpen || speak;
+
+  const historyKey = profile?.email ? `twiggy_chats_${profile.email}` : null;
+  const basketsKey = profile?.email ? `twiggy_baskets_${profile.email}` : null;
+
+  const saveBaskets = useCallback((updater) => {
+    setKitchenBaskets((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (basketsKey) {
+        try { localStorage.setItem(basketsKey, JSON.stringify(next)); } catch { /* ignore */ }
+      }
+      return next;
+    });
+  }, [basketsKey]);
+
+  useEffect(() => {
+    if (!historyKey) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(historyKey) || "[]");
+      if (Array.isArray(saved)) setHistory(saved);
+    } catch { setHistory([]); }
+  }, [historyKey]);
+
+  useEffect(() => {
+    if (!basketsKey) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(basketsKey) || "{}");
+      if (saved && typeof saved === "object") setKitchenBaskets(saved);
+    } catch { setKitchenBaskets({}); }
+  }, [basketsKey]);
+
+  // Keep the active backend cart mirrored inside kitchenBaskets.
+  useEffect(() => {
+    if (!basketsKey || !cart?.restaurant_id || !cart.items?.length) return;
+    saveBaskets((prev) => ({
+      ...prev,
+      [cart.restaurant_id]: {
+        restaurant_id: cart.restaurant_id,
+        restaurant_name: cart.restaurant_name,
+        eta_minutes: cart.eta_minutes,
+        total: cart.total,
+        items: cart.items.map((i) => ({
+          dish_id: i.dish_id,
+          name: i.name,
+          quantity: i.quantity,
+          unit_price: i.unit_price,
+          line_total: i.line_total,
+        })),
+      },
+    }));
+  }, [cart, basketsKey, saveBaskets]);
+
+  useEffect(() => {
+    if (!historyKey || !messages.length) return;
+    const firstUser = messages.find((m) => m.role === "user")?.text?.trim();
+    const title = (firstUser || messages[0]?.text || "Chat").slice(0, 44);
+    setHistory((prev) => {
+      const existing = prev.find((t) => t.id === threadId);
+      const entry = {
+        id: threadId,
+        title,
+        messages,
+        restaurantId: cart?.restaurant_id || existing?.restaurantId || null,
+        updatedAt: Date.now(),
+      };
+      const next = existing
+        ? [entry, ...prev.filter((t) => t.id !== threadId)]
+        : [entry, ...prev].slice(0, 25);
+      try { localStorage.setItem(historyKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, [messages, cart?.restaurant_id, historyKey, threadId]);
+
+  const showToast = useCallback((text, action = "orders") => {
+    setToast({ id: Date.now(), text, action });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4200);
+  }, []);
+
+  useEffect(() => {
+    hasMessagesRef.current = messages.length > 0;
+  }, [messages.length]);
+
+  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const lastOrder = orders.find((o) => o.status !== "CANCELLED");
   const meal = getMealSuggestions(profile?.diet || "veg");
   const stats = computeOrderStats(orders);
@@ -156,7 +287,11 @@ function Chat({ signOut }) {
             const label = order.status.replaceAll("_", " ").toLowerCase();
             setOrders((all) => [order, ...all.filter((o) => o.order_id !== order.order_id)]
               .sort((a, b) => b.placed_at - a.placed_at));
-            setMessages((m) => [...m, { role: "update", text: `${order.order_id} is now ${label}` }]);
+            if (hasMessagesRef.current) {
+              setMessages((m) => (m.length > 0 ? [...m, { role: "update", text: `${order.order_id} is now ${label}` }] : m));
+            } else {
+              showToast(`${order.order_id} is now ${label}`);
+            }
             // Skip duplicate "placed" announcement since place_order already confirmed it.
             if (liveSendRef.current && order.status !== "PLACED") {
               liveSendRef.current(
@@ -195,6 +330,9 @@ function Chat({ signOut }) {
           if (e.ok === false && BLOCK_CODES.test(String(e.result || ""))) setBlockedCount((c) => c + 1);
           if (e.ok && e.name === "get_menu" && e.result?.hidden_unsafe_count) {
             setHiddenUnsafe((c) => Math.max(c, e.result.hidden_unsafe_count));
+          }
+          if (e.ok && e.name === "place_order") {
+            setSideTab("orders");
           }
           patch((x) => ({ ...x, steps: x.steps.map((s, i) => (i === x.steps.length - 1 ? { ...s, ok: e.ok, result: e.result } : s)) }));
           refresh();
@@ -260,6 +398,7 @@ function Chat({ signOut }) {
         } : x));
       });
     } else if (e.type === "order") {
+      setSideTab("orders");
       setMessages((m) => [...m, { role: "update", text: `Order ${e.order.order_id} placed with ${e.order.restaurant_name} · ₹${e.order.total}` }]);
     }
   }, []);
@@ -271,12 +410,82 @@ function Chat({ signOut }) {
     } catch (err) { alert(err.message); }
   }
 
+  // Auto-promote the first saved kitchen if the live cart is empty (e.g. after chat order or reload).
+  const promotingRef = useRef(false);
+  useEffect(() => {
+    if (initialLoading || !cart || cart.items?.length || promotingRef.current) return;
+    const next = Object.values(kitchenBaskets).find((b) => b?.items?.length);
+    if (!next) return;
+    promotingRef.current = true;
+    activateBasket(next).finally(() => { promotingRef.current = false; });
+  }, [initialLoading, cart?.items?.length, kitchenBaskets]);
+
+  const otherBaskets = Object.values(kitchenBaskets).filter(
+    (b) => b?.items?.length && b.restaurant_id !== cart?.restaurant_id
+  );
+  const totalCartItems =
+    (cart?.items?.length || 0) +
+    otherBaskets.reduce((sum, b) => sum + b.items.length, 0);
+
+  async function activateBasket(basket) {
+    setCartPreview(null);
+    setCartCheckoutErr("");
+    try {
+      await api("/cart", { method: "DELETE" });
+      for (let i = 0; i < basket.items.length; i++) {
+        await api("/cart/items", {
+          method: "POST",
+          body: { dish_id: basket.items[i].dish_id, quantity: basket.items[i].quantity, mode: "set", replace_cart: i === 0 },
+        });
+      }
+    } catch (err) {
+      setCartCheckoutErr(err.message);
+    }
+    await refresh();
+  }
+
+  function removeBasket(restId) {
+    saveBaskets((prev) => {
+      const next = { ...prev };
+      delete next[restId];
+      return next;
+    });
+  }
+
   async function reset() {
-    await api("/chat", { method: "DELETE" });
+    setCartPreview(null);
+    setCartCheckoutErr("");
     setMessages([]);
+    setThreadId(`t_${Date.now()}`);
+    setInsightsOpen(false);
     setBlockedCount(0);
     setHiddenUnsafe(0);
-    refresh();
+    await api("/chat", { method: "DELETE" }).catch(() => {});
+    await refresh();
+  }
+
+  function openThread(t) {
+    if (t.id === threadId && !insightsOpen) return;
+    setCartPreview(null);
+    setCartCheckoutErr("");
+    setThreadId(t.id);
+    setMessages(t.messages || []);
+    setInsightsOpen(false);
+  }
+
+  function deleteThread(e, id) {
+    e.stopPropagation();
+    setHistory((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (historyKey) {
+        try { localStorage.setItem(historyKey, JSON.stringify(next)); } catch { /* ignore */ }
+      }
+      return next;
+    });
+    if (id === threadId) {
+      setMessages([]);
+      setThreadId(`t_${Date.now()}`);
+    }
   }
 
   async function cancel(id) {
@@ -285,6 +494,7 @@ function Chat({ signOut }) {
   }
 
   async function setCartQty(dishId, quantity) {
+    const restId = cart?.restaurant_id;
     setCartPreview(null);
     setCartCheckoutErr("");
     try {
@@ -292,16 +502,35 @@ function Chat({ signOut }) {
         method: "POST",
         body: { dish_id: dishId, quantity, mode: "set" },
       });
+      if (!updated.items?.length && restId) {
+        const nextBasket = Object.values(kitchenBaskets).find(
+          (b) => b?.items?.length && b.restaurant_id !== restId
+        );
+        removeBasket(restId);
+        if (nextBasket) {
+          await activateBasket(nextBasket);
+          return;
+        }
+      }
       setCart(updated);
     } catch (err) { setCartCheckoutErr(err.message); }
   }
 
   async function emptyCart() {
+    const restId = cart?.restaurant_id;
+    const nextBasket = Object.values(kitchenBaskets).find(
+      (b) => b?.items?.length && b.restaurant_id !== restId
+    );
     setCartPreview(null);
     setCartCheckoutErr("");
     try {
       const updated = await api("/cart", { method: "DELETE" });
-      setCart(updated);
+      if (restId) removeBasket(restId);
+      if (nextBasket) {
+        await activateBasket(nextBasket);
+      } else {
+        setCart(updated);
+      }
     } catch (err) { setCartCheckoutErr(err.message); }
   }
 
@@ -322,12 +551,21 @@ function Chat({ signOut }) {
 
   async function placeFromCart() {
     if (!cartPreview?.confirmation_id || cartCheckoutBusy) return;
+    const orderedRestId = cart?.restaurant_id;
+    const nextBasket = Object.values(kitchenBaskets).find(
+      (b) => b?.items?.length && b.restaurant_id !== orderedRestId
+    );
     setCartCheckoutBusy(true);
     setCartCheckoutErr("");
     try {
       const order = await api("/orders", { method: "POST", body: { confirmation_id: cartPreview.confirmation_id } });
+      if (orderedRestId) removeBasket(orderedRestId);
       setCartPreview(null);
-      await refresh();
+      if (nextBasket) {
+        await activateBasket(nextBasket);
+      } else {
+        await refresh();
+      }
       setSideTab("orders");
       setMessages((m) => [...m, { role: "update", text: `Order ${order.order_id} placed with ${order.restaurant_name} · ₹${order.total}` }]);
     } catch (err) {
@@ -372,57 +610,186 @@ function Chat({ signOut }) {
   }
 
   return (
-    <div className="layout">
-      <header>
-        <h1>Genie <small>by Twiggy</small></h1>
-        <div className="header-spacer" />
-        {profile && (
-          <button type="button" className="avatar-btn" onClick={() => setProfileOpen(true)} title={`Account · ${profile.first_name || profile.email}`} aria-label="Account and profile">
-            {(profile.first_name || profile.email || "U")[0].toUpperCase()}
+    <div className={`layout workspace ${historyOpen ? "" : "is-collapsed"}`}>
+      <nav className={`history-rail ${historyOpen ? "is-open" : "is-closed"}`} aria-label="Chat history">
+        <div className="hr-top">
+          <div className="hr-brand">
+            <span className="brand-dot" aria-hidden="true" />
+            <span className="hr-brand-text">
+              <strong>Genie</strong> <small>by Twiggy</small>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="hr-toggle"
+            onClick={() => setHistoryOpen((v) => !v)}
+            aria-label={historyOpen ? "Collapse chat history" : "Expand chat history"}
+            title={historyOpen ? "Collapse sidebar" : "Expand sidebar"}
+          >
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2.5" y="3" width="13" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.35" />
+              <path d="M6.8 3.3v11.4" stroke="currentColor" strokeWidth="1.35" />
+            </svg>
           </button>
-        )}
-        <MenuButton items={[
-          { label: "Account & profile", onClick: () => setProfileOpen(true) },
-          { label: "Group order", onClick: startGroupOrder },
-          { label: "New chat", onClick: reset },
-          { label: "Log out", onClick: signOut, danger: true },
-        ]} />
-      </header>
+        </div>
+
+        <button type="button" className="hr-new" onClick={reset} title="New chat">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <span className="hr-new-label">New chat</span>
+        </button>
+
+        <div className="hr-section">
+          <div className="hr-label">Chat History</div>
+          <div className="hr-list">
+            {history.length ? history.map((t, idx) => (
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                className={`hr-item ${t.id === threadId && !insightsOpen ? "is-active" : ""}`}
+                style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
+                onClick={() => openThread(t)}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openThread(t); }}
+                title={t.title}
+              >
+                <span className="hr-item-title">{t.title}</span>
+                {t.restaurantId && kitchenBaskets[t.restaurantId]?.items?.length > 0 && (
+                  <span
+                    className="hr-cart-badge"
+                    title={`${kitchenBaskets[t.restaurantId].items.length} item${kitchenBaskets[t.restaurantId].items.length > 1 ? "s" : ""} waiting in cart`}
+                  >
+                    {kitchenBaskets[t.restaurantId].items.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="hr-del"
+                  onClick={(e) => deleteThread(e, t.id)}
+                  aria-label={`Delete ${t.title}`}
+                  title="Delete chat"
+                >
+                  ×
+                </button>
+              </div>
+            )) : (
+              <p className="hr-empty">No past chats yet.</p>
+            )}
+          </div>
+        </div>
+      </nav>
 
       {profileOpen && profile && (
         <ProfileDrawer
           profile={profile}
           onClose={() => setProfileOpen(false)}
           onSaved={(updated, cityChanged) => {
+            const changes = [];
+            const oldName = [profile.first_name, profile.last_name].filter(Boolean).join(" ");
+            const newName = [updated.first_name, updated.last_name].filter(Boolean).join(" ");
+            if (oldName !== newName) changes.push(`name: ${newName || "cleared"}`);
+            if (profile.city !== updated.city) changes.push(`city: ${updated.city}${cityChanged ? " (cart cleared)" : ""}`);
+            if (profile.diet !== updated.diet) changes.push(`diet: ${updated.diet}`);
+            const oldAll = [...(profile.allergens || [])].sort().join(",");
+            const newAll = [...(updated.allergens || [])].sort().join(",");
+            if (oldAll !== newAll) changes.push(`allergies: ${updated.allergens?.length ? updated.allergens.map((a) => a.replace("_", " ")).join(", ") : "none"}`);
+            if (profile.budget !== updated.budget) changes.push(`budget: ₹${updated.budget}`);
+            if ((profile.address || "") !== (updated.address || "")) changes.push("address updated");
+            const note = changes.length ? `Updated · ${changes.join(" · ")}` : "No profile changes";
+
             setProfile(updated);
             setProfileOpen(false);
             setLiveKey((k) => k + 1); // reconnect LiveVoice with the new profile rules
             api("/weather").then((w) => setWeather(w.summary || "")).catch(() => {});
             refresh();
-            setMessages((m) => [...m, {
-              role: "update",
-              text: `Profile updated: ${updated.city} · ${updated.diet}${updated.allergens.length ? ` · no ${updated.allergens.join(", ")}` : ""} · ₹${updated.budget}${cityChanged ? " (cart cleared for new city)" : ""}`,
-            }]);
+            if (hasMessagesRef.current) {
+              setMessages((m) => (m.length > 0 ? [...m, { role: "update", text: note }] : m));
+            } else {
+              showToast(note, "profile");
+            }
           }}
         />
       )}
 
       <section className="chat">
+        {toast && (
+          <button
+            type="button"
+            className="status-toast"
+            onClick={() => {
+              const action = toast.action;
+              setToast(null);
+              if (action === "profile") setProfileOpen(true);
+              else setSideTab("orders");
+            }}
+          >
+            <span className="status-toast-dot" aria-hidden="true" />
+            {toast.text}
+          </button>
+        )}
+        {insightsOpen ? (
+          <InsightsView
+            orders={orders}
+            stats={stats}
+            profile={profile}
+            onBack={() => setInsightsOpen(false)}
+            onReorder={async (o) => { await reorder(o); setInsightsOpen(false); }}
+          />
+        ) : (
         <div className="messages" aria-live="polite">
           {!messages.length && (
-            <div className="empty">
-              <p>{meal.label}{profile?.first_name ? `, ${profile.first_name}` : ""}{weather ? ` · ${weather}` : ""} — what are you in the mood for?</p>
-              {lastOrder && (
-                <button
-                  className="chip on usual"
-                  onClick={() => send(`Order my usual from ${lastOrder.restaurant_name}: ${lastOrder.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}`)}
-                >
-                  Your usual: {lastOrder.items[0]?.name}{lastOrder.items.length > 1 ? ` +${lastOrder.items.length - 1}` : ""} · {lastOrder.restaurant_name}
-                </button>
-              )}
-              {meal.chips.map((s) => (
-                <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
-              ))}
+            <div className="empty-stage">
+              <div className="empty">
+                <div className="empty-companion">
+                  <div className="twiggu-tag">
+                    <span className="twiggu-line">Chat with</span>
+                    <span className="twiggu-name-row">
+                      <TwigguMascot size={62} className="twiggu-mascot-svg" />
+                      <span className="twiggu-name">Twiggu</span>
+                    </span>
+                  </div>
+                  <MealFigure period={meal.period} />
+                </div>
+                <p className="empty-title">
+                  {meal.label}{profile?.first_name ? `, ${profile.first_name}` : ""}.
+                </p>
+
+                <div className="empty-suggestions">
+                  {lastOrder && (
+                    <button
+                      type="button"
+                      className="usual-pill"
+                      onClick={() => send(`Order my usual from ${lastOrder.restaurant_name}: ${lastOrder.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}`)}
+                    >
+                      <svg className="usual-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M13 8a5 5 0 1 1-1.35-3.42M13 3.2v2.4h-2.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      <span className="usual-label">Your usual</span>
+                      <span className="usual-dish">
+                        {lastOrder.items[0]?.name}{lastOrder.items.length > 1 ? ` +${lastOrder.items.length - 1}` : ""}
+                      </span>
+                      <span className="usual-sep" aria-hidden="true">·</span>
+                      <span className="usual-rest">{lastOrder.restaurant_name}</span>
+                      <svg className="usual-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M3.2 8h9.6M9.2 4.4L12.8 8l-3.6 3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </button>
+                  )}
+                  <div className="empty-chips">
+                    {meal.chips.map((s) => (
+                      <button type="button" key={s} className="chip reply-chip" onClick={() => send(s)}>{s}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bot-opening-row">
+                <div className="bot-opening">
+                  <TwigguMascot size={36} className="bot-opening-svg" />
+                  <div className="bot-opening-bubble">What are you in the mood for?</div>
+                </div>
+              </div>
             </div>
           )}
           {messages.map((m, i) => (
@@ -433,7 +800,8 @@ function Chat({ signOut }) {
           ))}
           <div ref={end} />
         </div>
-        {liveActive && (
+        )}
+        {liveActive && !insightsOpen && (
           <LiveVoice
             key={liveKey}
             showBar={liveBarOpen}
@@ -447,29 +815,134 @@ function Chat({ signOut }) {
             sendRef={liveSendRef}
           />
         )}
-        <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-          <button type="button" className={liveBarOpen ? "primary" : ""} onClick={toggleMicButton} disabled={busy} aria-label={liveBarOpen ? "End live voice" : "Start live voice"}>
-            {liveBarOpen ? "■" : "🎤"}
-          </button>
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={liveBarOpen && micOn ? "Speak or type…" : "Order in English or Hinglish"} aria-label="Message Genie" />
-          <label className="speak">
-            <input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} />
-            {" "}{speaking && !liveBarOpen ? "Speaking…" : "Read aloud"}
-          </label>
-          <button className="primary send-btn" disabled={busy || !input.trim()}>
-            {busy ? <span className="spinner" aria-label="Sending" /> : "Send"}
-          </button>
-        </form>
+        <div className="composer-wrap">
+          <div className="composer-actions-row">
+            <button
+              type="button"
+              className={`insights-fab ${insightsOpen ? "is-open" : ""}`}
+              onClick={() => setInsightsOpen((v) => !v)}
+              aria-pressed={insightsOpen}
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 12.5V8.5M8 12.5V4M13 12.5V6.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+              {insightsOpen ? "Back to chat" : "Insights"}
+            </button>
+          </div>
+          <form className="composer-shell" onSubmit={(e) => { e.preventDefault(); if (insightsOpen) setInsightsOpen(false); send(input); }}>
+            <button
+              type="button"
+              className={`cmp-icon-btn ${liveBarOpen ? "is-live" : ""}`}
+              onClick={toggleMicButton}
+              disabled={busy}
+              aria-label={liveBarOpen ? "End live voice" : "Start live voice"}
+              title={liveBarOpen ? "End live voice" : "Start live voice"}
+            >
+              {liveBarOpen ? (
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <rect x="6" y="6" width="8" height="8" rx="1.6" fill="currentColor" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <rect x="7" y="3" width="6" height="9" rx="3" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0M10 15v2.2M7.5 17.2h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
+            <input
+              id="chat-composer"
+              name="message"
+              className="cmp-input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={liveBarOpen && micOn ? "Speak or type…" : "Order in English or Hinglish"}
+              aria-label="Message Genie"
+              autoComplete="off"
+            />
+            <button
+              type="button"
+              className={`cmp-icon-btn cmp-speak ${speak ? "is-on" : ""} ${speaking && !liveBarOpen ? "is-speaking" : ""}`}
+              onClick={() => setSpeak((v) => !v)}
+              aria-pressed={speak}
+              aria-label={speaking && !liveBarOpen ? "Speaking…" : speak ? "Read aloud on" : "Read aloud off"}
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4 7.8h2.8l3.7-3v10.4l-3.7-3H4a1 1 0 0 1-1-1V8.8a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+                {speak ? (
+                  <path d="M13 7.3a3.6 3.6 0 0 1 0 5.4M15.2 5.2a6.4 6.4 0 0 1 0 9.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                ) : (
+                  <path d="M13.2 8.2l3.6 3.6M16.8 8.2l-3.6 3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+                )}
+              </svg>
+              <span className="cmp-speak-label">
+                {speaking && !liveBarOpen ? "Speaking…" : "Read aloud"}
+              </span>
+            </button>
+            <button
+              type="submit"
+              className={`cmp-send ${input.trim() && !busy ? "is-ready" : ""}`}
+              disabled={busy || !input.trim()}
+              aria-label="Send message"
+              title="Send"
+            >
+              {busy ? (
+                <span className="spinner" aria-label="Sending" />
+              ) : (
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 15.2V4.8M10 4.8l-4.5 4.5M10 4.8l4.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </button>
+          </form>
+        </div>
       </section>
 
       <aside>
+        <div className="rail-utility">
+          {(profile?.city || weather) && (
+            <span className="wx-pill">
+              <WeatherGlyph weather={weather} period={meal.period} />
+              <span>{[profile?.city, weather].filter(Boolean).join(" · ")}</span>
+            </span>
+          )}
+          <div className="header-spacer" />
+          <button
+            type="button"
+            className="theme-btn rail-theme-btn"
+            onClick={(e) => toggleThemeWithRipple(theme, e, setTheme)}
+            aria-label={theme === "dark" ? "Switch to day mode" : "Switch to night mode"}
+            title={theme === "dark" ? "Day mode" : "Night mode"}
+          >
+            {theme === "dark" ? (
+              <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="3.4" stroke="currentColor" strokeWidth="1.35" />
+                <path d="M9 2v1.6M9 14.4V16M2 9h1.6M14.4 9H16M4 4l1.1 1.1M12.9 12.9L14 14M14 4l-1.1 1.1M5.1 12.9L4 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <path d="M12.4 3.2A6 6 0 1 0 14.8 11.8a4.8 4.8 0 1 1-2.4-8.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+              </svg>
+            )}
+          </button>
+          {profile && (
+            <button type="button" className="avatar-btn" onClick={() => setProfileOpen(true)} title={`Account · ${profile.first_name || profile.email}`} aria-label="Account and profile">
+              {(profile.first_name || profile.email || "U")[0].toUpperCase()}
+            </button>
+          )}
+          <MenuButton items={[
+            { label: "Account & profile", onClick: () => setProfileOpen(true) },
+            { label: "Group order", onClick: startGroupOrder },
+            { label: "New chat", onClick: reset },
+            { label: "Log out", onClick: signOut, danger: true },
+          ]} />
+        </div>
+
         <GlidingTabs
           active={sideTab}
           onChange={setSideTab}
           tabs={[
-            { id: "cart", label: cart?.items.length ? `Cart (${cart.items.length})` : "Cart" },
+            { id: "cart", label: totalCartItems ? `Cart (${totalCartItems})` : "Cart" },
             { id: "orders", label: orders.length ? `Orders (${orders.length})` : "Orders" },
-            { id: "insights", label: "Insights" },
           ]}
         />
 
@@ -555,7 +1028,12 @@ function Chat({ signOut }) {
                     )}
                     <HoldButton label="Hold to empty cart" onConfirm={emptyCart} />
                   </div>
-                </>) : <p className="muted">Empty</p>}
+                </>) : (
+                  <div className="empty-cart">
+                    <TiffinFigure />
+                    <p className="muted">Nothing in your cart yet.</p>
+                  </div>
+                )}
               </div>
               {upsells.length > 0 && (
                 <div className="card">
@@ -570,16 +1048,48 @@ function Chat({ signOut }) {
                   </div>
                 </div>
               )}
+              {otherBaskets.map((b) => (
+                <div className="card saved-kitchen-card" key={b.restaurant_id}>
+                  <div className="drawer-head cart-head">
+                    <h2>{b.restaurant_name}</h2>
+                    <button
+                      type="button"
+                      className="saved-kitchen-del"
+                      onClick={() => removeBasket(b.restaurant_id)}
+                      aria-label={`Remove ${b.restaurant_name} basket`}
+                      title="Remove basket"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <p className="muted">Saved from another chat · about {b.eta_minutes} min</p>
+                  {b.items.map((i) => (
+                    <div className="line cart-line" key={i.dish_id}>
+                      <span className="cart-name">{i.quantity} × {i.name}</span>
+                      <span className="cart-price">₹{i.line_total}</span>
+                    </div>
+                  ))}
+                  <div className="line total"><span>Total</span><span>₹{b.total}</span></div>
+                  <div className="cart-actions">
+                    <button type="button" onClick={() => activateBasket(b)}>
+                      Switch &amp; order · ₹{b.total}
+                    </button>
+                  </div>
+                </div>
+              ))}
             </>
-          ) : sideTab === "orders" ? (
+          ) : (
             orders.length ? orders.slice(0, 5).map((o) => (
               <div className="card" key={o.order_id}>
                 <h2>{o.order_id}</h2>
                 <p className="muted">{o.restaurant_name} · ₹{o.total}</p>
                 {o.status === "CANCELLED" ? <p className="bad">Cancelled</p> : (
-                  <ol className="stages">
-                    {STAGES.map((s, i) => <li key={s} className={i <= STAGES.indexOf(o.status) ? "on" : ""}>{s.replaceAll("_", " ").toLowerCase()}</li>)}
-                  </ol>
+                  <>
+                    <OrderRouteFigure stageIndex={Math.max(0, STAGES.indexOf(o.status))} totalStages={STAGES.length} />
+                    <ol className="stages">
+                      {STAGES.map((s, i) => <li key={s} className={i <= STAGES.indexOf(o.status) ? "on" : ""}>{s.replaceAll("_", " ").toLowerCase()}</li>)}
+                    </ol>
+                  </>
                 )}
                 <div className="order-actions">
                   <button type="button" disabled={reorderingId === o.order_id} onClick={() => reorder(o)}>
@@ -593,19 +1103,6 @@ function Chat({ signOut }) {
             )) : (
               <div className="card"><p className="muted">No orders yet.</p></div>
             )
-          ) : (
-            <div className="card">
-              <h2>Your insights</h2>
-              {stats.count ? (
-                <div className="stats-grid">
-                  <div><span className="muted">Spent</span><strong>₹{stats.spent}</strong></div>
-                  <div><span className="muted">Orders</span><strong>{stats.count}</strong></div>
-                  <div><span className="muted">Avg ETA</span><strong>{stats.avgEta} min</strong></div>
-                  <div><span className="muted">Favorite</span><strong>{stats.favorite}</strong></div>
-                </div>
-              ) : <p className="muted">Place your first order to see insights.</p>}
-              {stats.cancelled > 0 && <p className="muted">{stats.cancelled} cancelled order{stats.cancelled > 1 ? "s" : ""} excluded.</p>}
-            </div>
           )}
         </div>
       </aside>
