@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getToken, setToken, stream } from "./api.js";
+import { api, getToken, setToken, stream, transcribeAudio } from "./api.js";
 import Auth from "./Auth.jsx";
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const hasMic = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getToken()));
@@ -42,7 +42,9 @@ function Chat({ signOut }) {
   const [orders, setOrders] = useState([]);
   const [speak, setSpeak] = useState(false);
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const end = useRef(null);
+  const recorderRef = useRef(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -99,13 +101,78 @@ function Chat({ signOut }) {
     refresh();
   }
 
-  function listen() {
-    const r = new Recognition();
-    r.lang = "en-IN";
-    r.onresult = (e) => send(e.results[0][0].transcript);
-    r.onend = () => setListening(false);
-    setListening(true);
-    r.start();
+  async function listen() {
+    if (recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks = [];
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"]
+        .find((m) => MediaRecorder.isTypeSupported(m)) || "";
+      const recorder = mimeType ? new MediaRecorder(media, { mimeType }) : new MediaRecorder(media);
+
+      // Auto-stop after ~1.4s of silence once speech has started.
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = AudioCtx ? new AudioCtx() : null;
+      let rafId = null;
+      if (ctx) {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        ctx.createMediaStreamSource(media).connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        let heardSpeech = false;
+        let silenceStart = null;
+        const watchSilence = () => {
+          if (recorder.state !== "recording") return;
+          analyser.getByteTimeDomainData(samples);
+          let peak = 0;
+          for (let i = 0; i < samples.length; i++) {
+            const v = Math.abs(samples[i] - 128) / 128;
+            if (v > peak) peak = v;
+          }
+          const now = performance.now();
+          if (peak > 0.05) {
+            heardSpeech = true;
+            silenceStart = null;
+          } else if (heardSpeech) {
+            if (silenceStart === null) silenceStart = now;
+            else if (now - silenceStart > 1400) {
+              recorder.stop();
+              return;
+            }
+          }
+          rafId = requestAnimationFrame(watchSilence);
+        };
+        rafId = requestAnimationFrame(watchSilence);
+      }
+
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = async () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        if (ctx) ctx.close().catch(() => {});
+        media.getTracks().forEach((t) => t.stop());
+        recorderRef.current = null;
+        setListening(false);
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (!blob.size) return;
+        setTranscribing(true);
+        try {
+          const text = (await transcribeAudio(blob)).trim();
+          if (text) send(text);
+        } catch (err) {
+          setMessages((m) => [...m, { role: "update", text: `Voice error: ${err.message}` }]);
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      recorderRef.current = recorder;
+      setListening(true);
+      recorder.start();
+    } catch (err) {
+      setMessages((m) => [...m, { role: "update", text: `Mic unavailable: ${err.message}` }]);
+    }
   }
 
   async function reset() {
@@ -147,8 +214,12 @@ function Chat({ signOut }) {
           <div ref={end} />
         </div>
         <form className="composer" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-          {Recognition && <button type="button" onClick={listen} disabled={busy} aria-label="Speak your order">{listening ? "●" : "🎤"}</button>}
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Order in English or Hinglish" aria-label="Message Genie" />
+          {hasMic && (
+            <button type="button" onClick={listen} disabled={busy || transcribing} aria-label={listening ? "Stop recording" : "Speak your order"}>
+              {listening ? "■" : transcribing ? "…" : "🎤"}
+            </button>
+          )}
+          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={listening ? "Listening… pause to finish" : transcribing ? "Transcribing…" : "Order in English or Hinglish"} aria-label="Message Genie" />
           <label className="speak"><input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} /> Read aloud</label>
           <button className="primary" disabled={busy || !input.trim()}>Send</button>
         </form>

@@ -19,6 +19,20 @@ export async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
+export async function transcribeAudio(blob) {
+  const form = new FormData();
+  const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
+  form.append("audio", blob, `voice.${ext}`);
+  const res = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || data.message || res.statusText);
+  return data.text || "";
+}
+
 // Server-sent events over fetch, because EventSource cannot send an Authorization header.
 export async function stream(path, onEvent, { body, signal } = {}) {
   const res = await fetch(`/api${path}`, { method: body ? "POST" : "GET", headers: headers(), body: body && JSON.stringify(body), signal });

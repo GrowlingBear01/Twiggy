@@ -1,12 +1,14 @@
 """Twiggy Commerce REST API, auth, and the Genie chat stream."""
 import asyncio
+import base64
 import json
 import secrets
 import time
 from collections import defaultdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+import httpx2
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -272,6 +274,44 @@ async def chat(body: ChatRequest, who: Auth):
             _busy.discard(user_id)
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+
+@router.post("/transcribe")
+async def transcribe(who: Auth, audio: UploadFile = File(...)):
+    """Transcribe a voice clip (English, Hindi, or Hinglish) using the configured Gemini key."""
+    if not config.LLM_API_KEY:
+        raise HTTPException(503, "LLM_API_KEY is not set")
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(400, "empty audio")
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(413, "audio clip is too large (max 10 MB)")
+    mime = (audio.content_type or "audio/webm").split(";", 1)[0].strip()
+    if mime == "video/webm":
+        mime = "audio/webm"
+    b64 = base64.b64encode(raw).decode("ascii")
+    prompt = (
+        "Transcribe this short voice message verbatim. The speaker may use English, Hindi, or Hinglish. "
+        "Write Hindi or Hinglish words in Roman/Latin script (for example: 'aaj mujhe spicy biryani chahiye'). "
+        "Return ONLY the transcribed text with no quotes, labels, or commentary. "
+        "If no speech is audible, return an empty string."
+    )
+    if "generativelanguage.googleapis.com" in config.LLM_BASE_URL:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.LLM_MODEL}:generateContent"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}]}],
+            "generationConfig": {"temperature": 0},
+        }
+        headers = {"x-goog-api-key": config.LLM_API_KEY}
+        async with httpx2.AsyncClient(timeout=45) as client:
+            res = await client.post(url, json=payload, headers=headers)
+        if res.status_code != 200:
+            raise HTTPException(502, f"transcription failed ({res.status_code}): {res.text[:200]}")
+        data = res.json()
+        parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+        text = "".join(p.get("text", "") for p in parts).strip()
+        return {"text": text}
+    raise HTTPException(501, "audio transcription currently requires Gemini (LLM_BASE_URL)")
 
 
 @router.delete("/chat")
