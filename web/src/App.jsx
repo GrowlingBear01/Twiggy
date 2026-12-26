@@ -9,6 +9,23 @@ const GROUP_MATCH = window.location.pathname.match(/^\/group\/([A-Za-z0-9]+)\/?$
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 
+const BLOCK_CODES = /ALLERGEN_BLOCKED|DIET_BLOCKED|RESTAURANT_CLOSED|OVER_LIMIT|UNSAFE_ITEM/;
+
+function computeOrderStats(orders) {
+  const active = orders.filter((o) => o.status !== "CANCELLED");
+  const cancelled = orders.length - active.length;
+  if (!active.length) return { count: 0, spent: 0, avgEta: 0, favorite: null, cancelled };
+  const spent = active.reduce((s, o) => s + o.total, 0);
+  const avgEta = Math.round(active.reduce((s, o) => s + (o.eta_minutes || 0), 0) / active.length);
+  const counts = {};
+  for (const o of active) counts[o.restaurant_name] = (counts[o.restaurant_name] || 0) + 1;
+  let favorite = active[0].restaurant_name;
+  for (const o of active) {
+    if (counts[o.restaurant_name] > counts[favorite]) favorite = o.restaurant_name;
+  }
+  return { count: active.length, spent, avgEta, favorite, cancelled };
+}
+
 function getMealSuggestions(diet) {
   const istMinutes = (new Date().getUTCHours() * 60 + new Date().getUTCMinutes() + 330) % 1440;
   const hour = Math.floor(istMinutes / 60);
@@ -86,11 +103,15 @@ function Chat({ signOut }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [liveKey, setLiveKey] = useState(0);
   const [weather, setWeather] = useState("");
+  const [blockedCount, setBlockedCount] = useState(0);
+  const [hiddenUnsafe, setHiddenUnsafe] = useState(0);
+  const [statsOpen, setStatsOpen] = useState(false);
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const liveActive = liveBarOpen || speak;
   const lastOrder = orders.find((o) => o.status !== "CANCELLED");
   const meal = getMealSuggestions(profile?.diet || "veg");
+  const stats = computeOrderStats(orders);
 
   const refresh = useCallback(async () => {
     try {
@@ -148,6 +169,10 @@ function Chat({ signOut }) {
         if (e.type === "token") patch((x) => ({ ...x, text: x.text + e.text }));
         if (e.type === "tool_call") patch((x) => ({ ...x, steps: [...x.steps, { name: e.name, args: e.args }] }));
         if (e.type === "tool_result") {
+          if (e.ok === false && BLOCK_CODES.test(String(e.result || ""))) setBlockedCount((c) => c + 1);
+          if (e.ok && e.name === "get_menu" && e.result?.hidden_unsafe_count) {
+            setHiddenUnsafe((c) => Math.max(c, e.result.hidden_unsafe_count));
+          }
           patch((x) => ({ ...x, steps: x.steps.map((s, i) => (i === x.steps.length - 1 ? { ...s, ok: e.ok, result: e.result } : s)) }));
           refresh();
         }
@@ -198,6 +223,10 @@ function Chat({ signOut }) {
         return m.map((x, j) => (j === i ? { ...x, steps: [...(x.steps || []), { name: e.name, args: e.args }] } : x));
       });
     } else if (e.type === "tool_result") {
+      if (e.ok === false && BLOCK_CODES.test(String(e.result || ""))) setBlockedCount((c) => c + 1);
+      if (e.ok && e.name === "get_menu" && e.result?.hidden_unsafe_count) {
+        setHiddenUnsafe((c) => Math.max(c, e.result.hidden_unsafe_count));
+      }
       setMessages((m) => {
         const i = m.findLastIndex((x) => x.role === "genie" && x.steps?.length);
         if (i === -1) return m;
@@ -221,6 +250,8 @@ function Chat({ signOut }) {
   async function reset() {
     await api("/chat", { method: "DELETE" });
     setMessages([]);
+    setBlockedCount(0);
+    setHiddenUnsafe(0);
     refresh();
   }
 
@@ -238,6 +269,7 @@ function Chat({ signOut }) {
             {profile.city} · {profile.diet}{profile.allergens.length > 0 && ` · no ${profile.allergens.join(", ")}`} · ₹{profile.budget}
           </button>
         )}
+        <button onClick={() => setStatsOpen((v) => !v)}>Insights</button>
         <button onClick={startGroupOrder}>Group order</button>
         <button onClick={reset}>New chat</button>
         <button onClick={signOut}>Log out</button>
@@ -315,6 +347,23 @@ function Chat({ signOut }) {
       </section>
 
       <aside>
+        {statsOpen && (
+          <div className="card">
+            <div className="drawer-head">
+              <h2>Your insights</h2>
+              <button type="button" onClick={() => setStatsOpen(false)} aria-label="Close insights">✕</button>
+            </div>
+            {stats.count ? (
+              <div className="stats-grid">
+                <div><span className="muted">Spent</span><strong>₹{stats.spent}</strong></div>
+                <div><span className="muted">Orders</span><strong>{stats.count}</strong></div>
+                <div><span className="muted">Avg ETA</span><strong>{stats.avgEta} min</strong></div>
+                <div><span className="muted">Favorite</span><strong>{stats.favorite}</strong></div>
+              </div>
+            ) : <p className="muted">Place your first order to see insights.</p>}
+            {stats.cancelled > 0 && <p className="muted">{stats.cancelled} cancelled order{stats.cancelled > 1 ? "s" : ""} excluded.</p>}
+          </div>
+        )}
         <div className="card">
           <h2>Your cart</h2>
           {cart?.items.length ? (<>
@@ -324,10 +373,13 @@ function Chat({ signOut }) {
             ))}
             <div className="line total"><span>Total</span><span>₹{cart.total}</span></div>
           </>) : <p className="muted">Empty</p>}
-          {cart && (cart.excluded_allergens.length > 0 || cart.max_total) && (
-            <p className="muted">
-              Enforcing: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, up to ₹${cart.max_total}`}
-            </p>
+          {cart && (
+            <div className="shield-pill">
+              🛡 Guard active: {cart.diet}{cart.excluded_allergens.length > 0 && `, no ${cart.excluded_allergens.join(", ")}`}{cart.max_total && `, ≤₹${cart.max_total}`}
+              {(blockedCount > 0 || hiddenUnsafe > 0) && (
+                <span> · {blockedCount > 0 ? `${blockedCount} blocked` : ""}{blockedCount > 0 && hiddenUnsafe > 0 ? ", " : ""}{hiddenUnsafe > 0 ? `${hiddenUnsafe} hidden` : ""}</span>
+              )}
+            </div>
           )}
         </div>
         {orders.slice(0, 3).map((o) => (

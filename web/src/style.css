@@ -68,3 +68,9 @@ aside { border-left:1px solid var(--line); padding:16px; overflow-y:auto; }
 .dish-list { display: grid; gap: 8px; max-height: 460px; overflow-y: auto; }
 .dish-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid #33271e; border-radius: 10px; }
 .subtotals { display: grid; gap: 2px; margin: 8px 0; font-size: 13px; }
+
+.shield-pill { margin-top: 10px; font-size: 12px; padding: 6px 10px; border-radius: 8px; background: #1d281f; border: 1px solid #2e4a33; color: #b7ebc0; }
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.stats-grid div { background: #14100d; border: 1px solid #33271e; border-radius: 8px; padding: 8px 10px; display: grid; gap: 2px; font-size: 13px; }
+.split-box { display: grid; gap: 6px; margin: 10px 0; }
+.split-box input { background: #14100d; color: #f5efe9; border: 1px solid #3a2d24; border-radius: 8px; padding: 7px 10px; font-size: 12px; }

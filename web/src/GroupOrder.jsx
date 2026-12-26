@@ -43,6 +43,8 @@ export default function GroupOrder({ code }) {
   const [allergens, setAllergens] = useState([]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [splitCopied, setSplitCopied] = useState(false);
+  const [upiId, setUpiId] = useState("");
   const [warnText, setWarnText] = useState("");
 
   const loadGroup = useCallback(async () => {
@@ -119,6 +121,34 @@ export default function GroupOrder({ code }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch { /* ignore */ }
+  }
+
+  async function copySplitSummary() {
+    if (!group?.items?.length) return;
+    const byPerson = {};
+    for (const it of group.items) {
+      byPerson[it.member_name] = byPerson[it.member_name] || { total: 0, lines: [] };
+      byPerson[it.member_name].total += it.line_total;
+      byPerson[it.member_name].lines.push(`${it.quantity}× ${it.name} (₹${it.line_total})`);
+    }
+    const cleanUpi = upiId.trim();
+    const validUpi = /^[\w.-]+@[\w.-]+$/.test(cleanUpi);
+    const lines = [
+      `Twiggy Group Order #${group.code} — ${group.restaurant_name || group.city}`,
+      ...Object.entries(byPerson).map(([who, info]) => {
+        const pay = validUpi ? ` | upi://pay?pa=${encodeURIComponent(cleanUpi)}&am=${info.total}&cu=INR&tn=${encodeURIComponent(`Twiggy #${group.code}`)}` : "";
+        return `• ${who}: ₹${info.total} (${info.lines.join(", ")})${pay}`;
+      }),
+      `Total: ₹${group.total}`,
+    ];
+    const summary = lines.join("\n");
+    try {
+      await navigator.clipboard.writeText(summary);
+      setSplitCopied(true);
+      setTimeout(() => setSplitCopied(false), 1800);
+    } catch {
+      window.prompt("Copy split summary:", summary);
+    }
   }
 
   if (!group) {
@@ -223,6 +253,10 @@ export default function GroupOrder({ code }) {
                 {Object.entries(group.subtotals).map(([who, amt]) => (
                   <div className="muted" key={who}>{who}: ₹{amt}</div>
                 ))}
+              </div>
+              <div className="split-box">
+                <input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="Optional UPI ID for pay links (e.g. name@upi)" />
+                <button type="button" onClick={copySplitSummary}>{splitCopied ? "Split copied!" : "Copy split summary"}</button>
               </div>
               {group.is_host && group.status === "OPEN" && (
                 <>
