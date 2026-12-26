@@ -1,10 +1,22 @@
 # Twiggy Genie
 
-Food ordering for AI assistants: a commerce API, a remote MCP server and **Genie**, a web agent that uses the same MCP tools. One Python service serves all of it.
+Food ordering for AI assistants: a commerce API, a remote MCP server and **Twiggu**, a web agent that uses the same MCP tools. One Python service serves all of it.
+
+## Live Deployment
+
+| Service | URL |
+|---|---|
+| Web app (Twiggu) | https://twiggy-vew4.onrender.com |
+| MCP server (Streamable HTTP, bearer token) | `https://twiggy-vew4.onrender.com/mcp` |
+| API docs (OpenAPI) | https://twiggy-vew4.onrender.com/docs |
+| Eval token endpoint | `POST https://twiggy-vew4.onrender.com/api/eval/token` |
+| Health check | https://twiggy-vew4.onrender.com/healthz |
+
+*(Hosted on Render free tier + Neon Postgres — first load after idle may take ~30s to wake up.)*
 
 | Path | What |
 |---|---|
-| `/` | Genie web app |
+| `/` | Twiggu web app |
 | `/mcp` | MCP server (Streamable HTTP, bearer token) |
 | `/api` | Commerce REST API (`/docs` for the OpenAPI page) |
 
