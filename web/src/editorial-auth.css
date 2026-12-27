@@ -449,15 +449,31 @@
     grid-template-columns: 1fr;
   }
   .ed-hero {
-    padding: 24px 20px;
+    padding: 20px 18px 16px;
   }
   .ed-hero-body {
-    gap: 14px;
-    padding: 12px 0;
+    gap: 10px;
+    padding: 10px 0 4px;
+  }
+  .ed-headline {
+    font-size: clamp(1.9rem, 7vw, 2.5rem);
+  }
+  .ed-sub {
+    font-size: 0.9rem;
   }
   .hl-stage {
-    max-width: 300px;
+    max-width: 220px;
     margin: 0 auto;
+  }
+  .ed-facts {
+    padding-top: 12px;
+    gap: 8px;
+  }
+  .ed-facts strong {
+    font-size: 1rem;
+  }
+  .ed-panel {
+    padding: 20px 16px max(24px, env(safe-area-inset-bottom));
   }
   .ed-row,
   .ed-row-addr {

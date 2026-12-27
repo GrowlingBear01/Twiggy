@@ -155,6 +155,8 @@ function Chat({ signOut }) {
   const [toast, setToast] = useState(null);
   const [theme, setTheme] = useState(getInitialTheme);
   const [historyOpen, setHistoryOpen] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [threadId, setThreadId] = useState(() => `t_${Date.now()}`);
   const [history, setHistory] = useState([]);
@@ -611,7 +613,62 @@ function Chat({ signOut }) {
 
   return (
     <div className={`layout workspace ${historyOpen ? "" : "is-collapsed"}`}>
-      <nav className={`history-rail ${historyOpen ? "is-open" : "is-closed"}`} aria-label="Chat history">
+      {(mobileNavOpen || mobileCartOpen) && (
+        <div
+          className="mobile-scrim"
+          onClick={() => { setMobileNavOpen(false); setMobileCartOpen(false); }}
+          aria-hidden="true"
+        />
+      )}
+
+      <div className="mobile-topbar">
+        <button
+          type="button"
+          className="mob-icon-btn"
+          onClick={() => { setMobileNavOpen(true); setMobileCartOpen(false); }}
+          aria-label="Open chat history"
+        >
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M3 5h12M3 9h12M3 13h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+        <div className="mob-brand">
+          <span className="brand-dot" aria-hidden="true" />
+          <strong>Genie</strong>
+        </div>
+        <div className="header-spacer" />
+        <button
+          type="button"
+          className="theme-btn"
+          onClick={(e) => toggleThemeWithRipple(theme, e, setTheme)}
+          aria-label={theme === "dark" ? "Switch to day mode" : "Switch to night mode"}
+        >
+          {theme === "dark" ? (
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="3.4" stroke="currentColor" strokeWidth="1.35" />
+              <path d="M9 2v1.6M9 14.4V16M2 9h1.6M14.4 9H16M4 4l1.1 1.1M12.9 12.9L14 14M14 4l-1.1 1.1M5.1 12.9L4 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M12.4 3.2A6 6 0 1 0 14.8 11.8a4.8 4.8 0 1 1-2.4-8.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            </svg>
+          )}
+        </button>
+        <button
+          type="button"
+          className="mob-cart-btn"
+          onClick={() => { setMobileCartOpen(true); setMobileNavOpen(false); }}
+          aria-label="Open cart and orders"
+        >
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M3.5 6.2h11l-1 8.3h-9l-1-8.3Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M6.5 6.2V5a2.5 2.5 0 0 1 5 0v1.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+          </svg>
+          {totalCartItems > 0 && <span className="mob-cart-count">{totalCartItems}</span>}
+        </button>
+      </div>
+
+      <nav className={`history-rail ${historyOpen ? "is-open" : "is-closed"} ${mobileNavOpen ? "mob-open" : ""}`} aria-label="Chat history">
         <div className="hr-top">
           <div className="hr-brand">
             <span className="brand-dot" aria-hidden="true" />
@@ -621,7 +678,15 @@ function Chat({ signOut }) {
           </div>
           <button
             type="button"
-            className="hr-toggle"
+            className="hr-toggle hr-close-mob"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close chat history"
+          >
+            ×
+          </button>
+          <button
+            type="button"
+            className="hr-toggle hr-toggle-desk"
             onClick={() => setHistoryOpen((v) => !v)}
             aria-label={historyOpen ? "Collapse chat history" : "Expand chat history"}
             title={historyOpen ? "Collapse sidebar" : "Expand sidebar"}
@@ -633,7 +698,7 @@ function Chat({ signOut }) {
           </button>
         </div>
 
-        <button type="button" className="hr-new" onClick={reset} title="New chat">
+        <button type="button" className="hr-new" onClick={() => { reset(); setMobileNavOpen(false); }} title="New chat">
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
@@ -650,8 +715,8 @@ function Chat({ signOut }) {
                 tabIndex={0}
                 className={`hr-item ${t.id === threadId && !insightsOpen ? "is-active" : ""}`}
                 style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                onClick={() => openThread(t)}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openThread(t); }}
+                onClick={() => { openThread(t); setMobileNavOpen(false); }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { openThread(t); setMobileNavOpen(false); } }}
                 title={t.title}
               >
                 <span className="hr-item-title">{t.title}</span>
@@ -816,19 +881,6 @@ function Chat({ signOut }) {
           />
         )}
         <div className="composer-wrap">
-          <div className="composer-actions-row">
-            <button
-              type="button"
-              className={`insights-fab ${insightsOpen ? "is-open" : ""}`}
-              onClick={() => setInsightsOpen((v) => !v)}
-              aria-pressed={insightsOpen}
-            >
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M3 12.5V8.5M8 12.5V4M13 12.5V6.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-              {insightsOpen ? "Back to chat" : "Insights"}
-            </button>
-          </div>
           <form className="composer-shell" onSubmit={(e) => { e.preventDefault(); if (insightsOpen) setInsightsOpen(false); send(input); }}>
             <button
               type="button"
@@ -861,7 +913,20 @@ function Chat({ signOut }) {
             />
             <button
               type="button"
-              className={`cmp-icon-btn cmp-speak ${speak ? "is-on" : ""} ${speaking && !liveBarOpen ? "is-speaking" : ""}`}
+              className={`cmp-icon-btn cmp-expand cmp-insights ${insightsOpen ? "is-on" : ""}`}
+              onClick={() => setInsightsOpen((v) => !v)}
+              aria-pressed={insightsOpen}
+              aria-label={insightsOpen ? "Close insights" : "Open insights"}
+              title={insightsOpen ? "Back to chat" : "Insights"}
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M4.5 15.2V10.5M10 15.2V5M15.5 15.2V8" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" />
+              </svg>
+              <span className="cmp-expand-label">Insights</span>
+            </button>
+            <button
+              type="button"
+              className={`cmp-icon-btn cmp-expand cmp-speak ${speak ? "is-on" : ""} ${speaking && !liveBarOpen ? "is-speaking" : ""}`}
               onClick={() => setSpeak((v) => !v)}
               aria-pressed={speak}
               aria-label={speaking && !liveBarOpen ? "Speaking…" : speak ? "Read aloud on" : "Read aloud off"}
@@ -874,7 +939,7 @@ function Chat({ signOut }) {
                   <path d="M13.2 8.2l3.6 3.6M16.8 8.2l-3.6 3.6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
                 )}
               </svg>
-              <span className="cmp-speak-label">
+              <span className="cmp-expand-label">
                 {speaking && !liveBarOpen ? "Speaking…" : "Read aloud"}
               </span>
             </button>
@@ -897,8 +962,16 @@ function Chat({ signOut }) {
         </div>
       </section>
 
-      <aside>
+      <aside className={mobileCartOpen ? "mob-open" : ""}>
         <div className="rail-utility">
+          <button
+            type="button"
+            className="mob-aside-close"
+            onClick={() => setMobileCartOpen(false)}
+            aria-label="Close cart panel"
+          >
+            ×
+          </button>
           {(profile?.city || weather) && (
             <span className="wx-pill">
               <WeatherGlyph weather={weather} period={meal.period} />
