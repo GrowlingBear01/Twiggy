@@ -18,7 +18,7 @@ from . import auth, config, schemas, service
 from .agent import Turn
 from .db import session_scope
 from .geo import CITY_CENTRES, ist_meal_context, weather_context
-from .models import ChatState, Restaurant, User
+from .models import ChatState, ChatThread, Restaurant, SavedBasket, User
 from .safety import clean_text, normalise_allergens
 
 router = APIRouter(prefix="/api")
@@ -382,6 +382,132 @@ async def tts(body: TtsRequest, who: Auth):
                 yield chunk["data"]
 
     return StreamingResponse(stream_mp3(), media_type="audio/mpeg")
+
+
+class ThreadUpsert(BaseModel):
+    title: str = Field("Chat", max_length=80)
+    messages: list[dict] = Field(default_factory=list, max_length=200)
+    restaurant_id: str | None = Field(None, max_length=16)
+
+
+class BasketUpsert(BaseModel):
+    restaurant_id: str = Field(max_length=16)
+    restaurant_name: str = Field(max_length=200)
+    eta_minutes: int = 30
+    total: int = 0
+    items: list[dict] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/threads")
+def list_threads(who: Auth):
+    def go(db, user):
+        rows = db.scalars(
+            select(ChatThread)
+            .where(ChatThread.user_id == user.id)
+            .order_by(ChatThread.updated_at.desc())
+            .limit(25)
+        ).all()
+        return [
+            {
+                "id": r.id,
+                "title": r.title,
+                "messages": r.messages,
+                "restaurantId": r.restaurant_id,
+                "updatedAt": int(r.updated_at * 1000),
+            }
+            for r in rows
+        ]
+    return as_user(who[0], go)
+
+
+@router.put("/threads/{thread_id}")
+def upsert_thread(thread_id: str, body: ThreadUpsert, who: Auth):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", thread_id):
+        raise HTTPException(400, "invalid thread id")
+
+    def go(db, user):
+        existing = db.get(ChatThread, thread_id)
+        if existing is not None and existing.user_id != user.id:
+            raise HTTPException(404, "thread not found")
+        now = time.time()
+        title = (body.title.strip() or "Chat")[:80]
+        if existing is None:
+            existing = ChatThread(
+                id=thread_id,
+                user_id=user.id,
+                title=title,
+                messages=body.messages,
+                restaurant_id=body.restaurant_id,
+                updated_at=now,
+            )
+            db.add(existing)
+        else:
+            existing.title = title
+            existing.messages = body.messages
+            existing.restaurant_id = body.restaurant_id
+            existing.updated_at = now
+        return {
+            "id": existing.id,
+            "title": existing.title,
+            "messages": existing.messages,
+            "restaurantId": existing.restaurant_id,
+            "updatedAt": int(now * 1000),
+        }
+    return as_user(who[0], go)
+
+
+@router.delete("/threads/{thread_id}")
+def delete_thread(thread_id: str, who: Auth):
+    def go(db, user):
+        db.execute(
+            delete(ChatThread).where(ChatThread.id == thread_id, ChatThread.user_id == user.id)
+        )
+        return {"ok": True}
+    return as_user(who[0], go)
+
+
+@router.get("/baskets")
+def list_baskets(who: Auth):
+    def go(db, user):
+        rows = db.scalars(
+            select(SavedBasket)
+            .where(SavedBasket.user_id == user.id)
+            .order_by(SavedBasket.updated_at.desc())
+        ).all()
+        return {r.restaurant_id: r.payload for r in rows}
+    return as_user(who[0], go)
+
+
+@router.put("/baskets/{restaurant_id}")
+def upsert_basket(restaurant_id: str, body: BasketUpsert, who: Auth):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", restaurant_id):
+        raise HTTPException(400, "invalid restaurant id")
+
+    def go(db, user):
+        payload = body.model_dump()
+        payload["restaurant_id"] = restaurant_id
+        now = time.time()
+        row = db.get(SavedBasket, (user.id, restaurant_id))
+        if row is None:
+            db.add(SavedBasket(user_id=user.id, restaurant_id=restaurant_id, payload=payload, updated_at=now))
+        else:
+            row.payload = payload
+            row.updated_at = now
+        return payload
+    return as_user(who[0], go)
+
+
+@router.delete("/baskets/{restaurant_id}")
+def delete_basket(restaurant_id: str, who: Auth):
+    def go(db, user):
+        db.execute(
+            delete(SavedBasket).where(
+                SavedBasket.user_id == user.id,
+                SavedBasket.restaurant_id == restaurant_id,
+            )
+        )
+        return {"ok": True}
+    return as_user(who[0], go)
 
 
 @router.delete("/chat")

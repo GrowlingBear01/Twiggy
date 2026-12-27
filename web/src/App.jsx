@@ -158,69 +158,119 @@ function Chat({ signOut }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
-  const [threadId, setThreadId] = useState(() => `t_${Date.now()}`);
+  const [threadId, setThreadId] = useState(() => `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
   const [history, setHistory] = useState([]);
   const [kitchenBaskets, setKitchenBaskets] = useState({});
+  const [serverLoaded, setServerLoaded] = useState(false);
   const end = useRef(null);
   const liveSendRef = useRef(null);
   const hasMessagesRef = useRef(false);
   const toastTimerRef = useRef(null);
+  const threadSaveTimerRef = useRef(null);
   const liveActive = liveBarOpen || speak;
 
   const historyKey = profile?.email ? `twiggy_chats_${profile.email}` : null;
   const basketsKey = profile?.email ? `twiggy_baskets_${profile.email}` : null;
 
   const saveBaskets = useCallback((updater) => {
-    setKitchenBaskets((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (basketsKey) {
-        try { localStorage.setItem(basketsKey, JSON.stringify(next)); } catch { /* ignore */ }
+    setKitchenBaskets((prev) => (typeof updater === "function" ? updater(prev) : updater));
+  }, []);
+
+  // Load saved chat threads & extra kitchen baskets from the server (one-time migration from localStorage).
+  useEffect(() => {
+    if (!profile?.email) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [threads, baskets] = await Promise.all([
+          api("/threads").catch(() => []),
+          api("/baskets").catch(() => ({})),
+        ]);
+        if (cancelled) return;
+
+        let nextThreads = Array.isArray(threads) ? threads : [];
+        let nextBaskets = baskets && typeof baskets === "object" ? baskets : {};
+
+        if (!nextThreads.length && historyKey) {
+          try {
+            const legacy = JSON.parse(localStorage.getItem(historyKey) || "[]");
+            if (Array.isArray(legacy) && legacy.length) {
+              nextThreads = legacy.slice(0, 25);
+              for (const t of nextThreads) {
+                if (!t?.id || !Array.isArray(t.messages) || !t.messages.length) continue;
+                api(`/threads/${encodeURIComponent(t.id)}`, {
+                  method: "PUT",
+                  body: {
+                    title: (t.title || "Chat").slice(0, 80),
+                    messages: t.messages.slice(-200),
+                    restaurant_id: t.restaurantId || null,
+                  },
+                }).catch(() => {});
+              }
+              localStorage.removeItem(historyKey);
+            }
+          } catch { /* ignore */ }
+        }
+
+        if (!Object.keys(nextBaskets).length && basketsKey) {
+          try {
+            const legacy = JSON.parse(localStorage.getItem(basketsKey) || "{}");
+            if (legacy && typeof legacy === "object" && Object.keys(legacy).length) {
+              nextBaskets = legacy;
+              for (const b of Object.values(legacy)) {
+                if (!b?.restaurant_id || !Array.isArray(b.items) || !b.items.length) continue;
+                api(`/baskets/${encodeURIComponent(b.restaurant_id)}`, {
+                  method: "PUT",
+                  body: {
+                    restaurant_id: b.restaurant_id,
+                    restaurant_name: b.restaurant_name || "Kitchen",
+                    eta_minutes: b.eta_minutes || 30,
+                    total: b.total || 0,
+                    items: b.items,
+                  },
+                }).catch(() => {});
+              }
+              localStorage.removeItem(basketsKey);
+            }
+          } catch { /* ignore */ }
+        }
+
+        setHistory(nextThreads);
+        setKitchenBaskets(nextBaskets);
+      } finally {
+        if (!cancelled) setServerLoaded(true);
       }
-      return next;
-    });
-  }, [basketsKey]);
+    })();
+    return () => { cancelled = true; };
+  }, [profile?.email, historyKey, basketsKey]);
 
+  // Keep the active backend cart mirrored inside kitchenBaskets & synced to Postgres.
   useEffect(() => {
-    if (!historyKey) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(historyKey) || "[]");
-      if (Array.isArray(saved)) setHistory(saved);
-    } catch { setHistory([]); }
-  }, [historyKey]);
+    if (!serverLoaded || !cart?.restaurant_id || !cart.items?.length) return;
+    const payload = {
+      restaurant_id: cart.restaurant_id,
+      restaurant_name: cart.restaurant_name,
+      eta_minutes: cart.eta_minutes,
+      total: cart.total,
+      items: cart.items.map((i) => ({
+        dish_id: i.dish_id,
+        name: i.name,
+        quantity: i.quantity,
+        unit_price: i.unit_price,
+        line_total: i.line_total,
+      })),
+    };
+    saveBaskets((prev) => ({ ...prev, [cart.restaurant_id]: payload }));
+    api(`/baskets/${encodeURIComponent(cart.restaurant_id)}`, { method: "PUT", body: payload }).catch(() => {});
+  }, [cart, serverLoaded, saveBaskets]);
 
+  // Persist active chat thread to Postgres (debounced so streaming tokens don't spam the DB).
   useEffect(() => {
-    if (!basketsKey) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(basketsKey) || "{}");
-      if (saved && typeof saved === "object") setKitchenBaskets(saved);
-    } catch { setKitchenBaskets({}); }
-  }, [basketsKey]);
-
-  // Keep the active backend cart mirrored inside kitchenBaskets.
-  useEffect(() => {
-    if (!basketsKey || !cart?.restaurant_id || !cart.items?.length) return;
-    saveBaskets((prev) => ({
-      ...prev,
-      [cart.restaurant_id]: {
-        restaurant_id: cart.restaurant_id,
-        restaurant_name: cart.restaurant_name,
-        eta_minutes: cart.eta_minutes,
-        total: cart.total,
-        items: cart.items.map((i) => ({
-          dish_id: i.dish_id,
-          name: i.name,
-          quantity: i.quantity,
-          unit_price: i.unit_price,
-          line_total: i.line_total,
-        })),
-      },
-    }));
-  }, [cart, basketsKey, saveBaskets]);
-
-  useEffect(() => {
-    if (!historyKey || !messages.length) return;
+    if (!serverLoaded || !messages.length) return;
     const firstUser = messages.find((m) => m.role === "user")?.text?.trim();
     const title = (firstUser || messages[0]?.text || "Chat").slice(0, 44);
+    const restaurantId = cart?.restaurant_id || history.find((t) => t.id === threadId)?.restaurantId || null;
+
     setHistory((prev) => {
       const existing = prev.find((t) => t.id === threadId);
       const entry = {
@@ -230,13 +280,24 @@ function Chat({ signOut }) {
         restaurantId: cart?.restaurant_id || existing?.restaurantId || null,
         updatedAt: Date.now(),
       };
-      const next = existing
+      return existing
         ? [entry, ...prev.filter((t) => t.id !== threadId)]
         : [entry, ...prev].slice(0, 25);
-      try { localStorage.setItem(historyKey, JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
     });
-  }, [messages, cart?.restaurant_id, historyKey, threadId]);
+
+    if (threadSaveTimerRef.current) clearTimeout(threadSaveTimerRef.current);
+    threadSaveTimerRef.current = setTimeout(() => {
+      api(`/threads/${encodeURIComponent(threadId)}`, {
+        method: "PUT",
+        body: {
+          title,
+          messages: messages.slice(-200),
+          restaurant_id: restaurantId,
+        },
+      }).catch(() => {});
+    }, 350);
+    return () => { if (threadSaveTimerRef.current) clearTimeout(threadSaveTimerRef.current); };
+  }, [messages, cart?.restaurant_id, serverLoaded, threadId]);
 
   const showToast = useCallback((text, action = "orders") => {
     setToast({ id: Date.now(), text, action });
@@ -452,13 +513,14 @@ function Chat({ signOut }) {
       delete next[restId];
       return next;
     });
+    api(`/baskets/${encodeURIComponent(restId)}`, { method: "DELETE" }).catch(() => {});
   }
 
   async function reset() {
     setCartPreview(null);
     setCartCheckoutErr("");
     setMessages([]);
-    setThreadId(`t_${Date.now()}`);
+    setThreadId(`t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
     setInsightsOpen(false);
     setBlockedCount(0);
     setHiddenUnsafe(0);
@@ -477,16 +539,11 @@ function Chat({ signOut }) {
 
   function deleteThread(e, id) {
     e.stopPropagation();
-    setHistory((prev) => {
-      const next = prev.filter((t) => t.id !== id);
-      if (historyKey) {
-        try { localStorage.setItem(historyKey, JSON.stringify(next)); } catch { /* ignore */ }
-      }
-      return next;
-    });
+    setHistory((prev) => prev.filter((t) => t.id !== id));
+    api(`/threads/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
     if (id === threadId) {
       setMessages([]);
-      setThreadId(`t_${Date.now()}`);
+      setThreadId(`t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
     }
   }
 

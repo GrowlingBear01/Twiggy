@@ -112,6 +112,24 @@ class ChatState(Base):
     pending: Mapped[dict | None] = mapped_column(JSON)
 
 
+class ChatThread(Base):
+    __tablename__ = "chat_threads"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(80), default="Chat")
+    messages: Mapped[list] = mapped_column(JSON, default=list)
+    restaurant_id: Mapped[str | None] = mapped_column(String(16))
+    updated_at: Mapped[float]
+
+
+class SavedBasket(Base):
+    __tablename__ = "saved_baskets"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    restaurant_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[float]
+
+
 class GroupOrder(Base):
     __tablename__ = "group_orders"
     code: Mapped[str] = mapped_column(String(8), primary_key=True)

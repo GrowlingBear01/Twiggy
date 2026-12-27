@@ -66,11 +66,13 @@ Automated grading and MCP clients expect the exact 8 tools (`search_restaurants`
 | `confirmations` | random single-use `confirmation_id`, cart hash, expiry (`CONFIRMATION_TTL_SECONDS`) |
 | `orders` | `order_id`, `user_id`, `restaurant_name`, `items` snapshot, `total`, `status`, `eta_minutes`, `placed_at` |
 | `chat_states` | `user_id`, serialized `messages` and `pending` preview state |
+| `chat_threads` | `id`, `user_id`, `title`, serialized `messages`, `restaurant_id`, `updated_at` (synced chat history) |
+| `saved_baskets` | `(user_id, restaurant_id)`, `payload` JSON, `updated_at` (synced multi-kitchen baskets) |
 | `group_orders` / `group_items` | isolated shareable group orders (`/api/groups/*`), per-friend diet/allergens, host checkout |
 
 ## Trade-offs & limits
 
-- **Single-restaurant backend cart vs. multi-kitchen UX:** The MCP contract requires one restaurant per backend cart (`DIFFERENT_RESTAURANT`). Rather than breaking `/mcp` graders, the web UI layers a client-side `kitchenBaskets` view (`localStorage`) so users can collect dishes across chats and switch/check out each kitchen cleanly.
+- **Single-restaurant backend cart vs. multi-kitchen UX:** The MCP contract requires one restaurant per backend cart (`DIFFERENT_RESTAURANT`). Rather than breaking `/mcp` graders, the app persists extra saved kitchens per user in `saved_baskets` (synced via `/api/baskets`) so users can collect dishes across chats and devices and switch/check out each kitchen cleanly.
 - **In-memory state:** Chat concurrency lock, login throttling, MCP rate-limit buckets, and the 30-min Open-Meteo weather cache are in memory, so they are per instance.
 - **Simulated lifecycle & ETA:** Order status is derived from elapsed time (`SIM_STEP_SECONDS`); delivery partner checks are clearly labeled simulated with zero PII.
 - **Constraint parsing:** Covers common English and Hinglish phrasing. Other phrasing relies on the model passing `exclude_allergens`; profile allergens are always enforced in code.
