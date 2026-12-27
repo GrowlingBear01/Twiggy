@@ -973,9 +973,9 @@ function Chat({ signOut }) {
             ×
           </button>
           {(profile?.city || weather) && (
-            <span className="wx-pill">
+            <span className="wx-pill" title={[profile?.city, weather].filter(Boolean).join(" · ")}>
               <WeatherGlyph weather={weather} period={meal.period} />
-              <span>{[profile?.city, weather].filter(Boolean).join(" · ")}</span>
+              <span>{[profile?.city, weather ? weather.split(",")[0].trim() : ""].filter(Boolean).join(" · ")}</span>
             </span>
           )}
           <div className="header-spacer" />

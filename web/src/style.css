@@ -396,6 +396,8 @@ header button:not(.avatar-btn):not(.primary):not(.menu-pop button):hover {
   align-items: center;
   gap: 0.55rem;
   max-width: min(560px, 100%);
+  min-width: 0;
+  overflow: hidden;
   padding: 0.58rem 0.95rem !important;
   border-radius: 999px !important;
   background: var(--accent-soft) !important;
@@ -425,6 +427,7 @@ header button:not(.avatar-btn):not(.primary):not(.menu-pop button):hover {
 .usual-dish {
   font-weight: 600;
   color: var(--ink);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -657,6 +660,7 @@ header button:not(.avatar-btn):not(.primary):not(.menu-pop button):hover {
   padding: 0.48rem 0.55rem !important;
   font-size: 0.95rem;
   color: var(--ink) !important;
+  text-overflow: ellipsis;
 }
 .cmp-input:focus-visible { outline: none !important; }
 .cmp-input::placeholder { color: var(--muted); opacity: 0.78; }
@@ -2091,6 +2095,75 @@ aside::-webkit-scrollbar-thumb:hover {
   }
   .ins-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Hide restaurant suffix on narrow 3-col centers so YOUR USUAL never overflows */
+@media (max-width: 1220px) {
+  .usual-rest,
+  .usual-sep {
+    display: none;
+  }
+}
+
+/* Short landscape phones (e.g. 667x375): keep hero, chips, and bot bubble above the fold */
+@media (max-height: 460px) {
+  .messages {
+    padding: 6px 14px 4px;
+  }
+  .empty-stage {
+    gap: 6px;
+  }
+  .empty {
+    margin: 0 auto;
+  }
+  .empty-companion {
+    gap: 6px;
+    margin-bottom: 0;
+  }
+  .empty-companion .hl-hero-mini,
+  .empty-companion .hl-stage.hl-compact {
+    width: 88px;
+    max-width: 88px;
+  }
+  .twiggu-mascot-svg {
+    width: 34px;
+    height: 34px;
+  }
+  .twiggu-line {
+    font-size: 0.72rem;
+  }
+  .twiggu-name {
+    font-size: 1.25rem;
+  }
+  .empty-title {
+    font-size: 1.1rem;
+    margin: 0 0 0.4rem !important;
+  }
+  .empty-suggestions {
+    gap: 0.35rem;
+  }
+  .usual-pill {
+    padding: 0.3rem 0.68rem !important;
+    font-size: 0.75rem !important;
+  }
+  .reply-chip {
+    padding: 0.28rem 0.68rem !important;
+    font-size: 0.74rem !important;
+  }
+  .bot-opening-row {
+    padding-top: 2px;
+  }
+  .bot-opening-bubble {
+    padding: 0.38rem 0.8rem;
+    font-size: 0.84rem;
+  }
+  .bot-opening-svg {
+    width: 26px;
+    height: 26px;
+  }
+  .composer-wrap {
+    padding: 4px 10px 6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
